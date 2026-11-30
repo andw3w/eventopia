@@ -28,15 +28,25 @@ const allowedOrigins = new Set([
   normalizeOrigin(env.APP_URL),
 ]);
 
+/** Allow configured origins, wildcard, and Vercel deployment URLs (preview/prod). */
+function isAllowedOrigin(origin: string): boolean {
+  const normalized = normalizeOrigin(origin);
+  if (allowedOrigins.has('*') || allowedOrigins.has(normalized)) return true;
+  try {
+    const url = new URL(normalized);
+    return url.protocol === 'https:' && url.hostname.endsWith('.vercel.app');
+  } catch {
+    return false;
+  }
+}
+
 app.use(helmet());
 app.use(
   cors({
     credentials: true,
     origin: (origin, callback) => {
-      // Allow same-origin/server-to-server calls with no Origin header, and `*` for forwarded/tunnel URLs.
-      if (!origin || allowedOrigins.has('*') || allowedOrigins.has(normalizeOrigin(origin))) {
-        return callback(null, true);
-      }
+      // Allow same-origin/server-to-server calls with no Origin header.
+      if (!origin || isAllowedOrigin(origin)) return callback(null, true);
       callback(new Error(`Origin ${origin} is not allowed.`));
     },
   }),
