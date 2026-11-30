@@ -155,7 +155,7 @@ export function Concierge({ role }: { role: Role }) {
   return (
     <>
       {/* Floating magnetic trigger */}
-      <span className="fixed bottom-[calc(var(--bottom-nav-h)+var(--safe-bottom)+0.25rem)] right-1 z-fab p-3 md:bottom-4 md:right-4"
+      <span className="fixed bottom-4 right-4 z-fab p-3"
         onPointerMove={(e) => { if (reduced || e.pointerType === 'touch') return; const r = e.currentTarget.getBoundingClientRect(); x.set((e.clientX - r.left - r.width / 2) * 0.3); y.set((e.clientY - r.top - r.height / 2) * 0.3); }}
         onPointerLeave={() => { x.set(0); y.set(0); }}>
         <motion.button style={{ x, y }} onClick={() => set({ conciergeOpen: !open })} aria-expanded={open} aria-label={open ? 'Close AI Concierge' : 'Open AI Concierge'} data-testid="concierge-btn"
@@ -172,7 +172,7 @@ export function Concierge({ role }: { role: Role }) {
       <AnimatePresence>
         {open && (
           <motion.section role="dialog" aria-label="AI Event Concierge" initial={{ opacity: 0, y: 18, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 12, scale: 0.97 }} transition={{ duration: 0.24, ease: [0.2, 0, 0, 1] }}
-            className="fixed inset-x-3 bottom-[calc(var(--bottom-nav-h)+var(--safe-bottom)+4.75rem)] z-fab flex max-h-[min(34rem,calc(100dvh-12rem))] origin-bottom-right flex-col overflow-hidden rounded-2xl border border-champagne/40 bg-surface shadow-lift md:inset-x-auto md:bottom-24 md:right-6 md:w-[24rem]">
+            className="fixed inset-x-3 bottom-20 z-fab flex max-h-[min(34rem,calc(100dvh-12rem))] origin-bottom-right flex-col overflow-hidden rounded-2xl border border-champagne/40 bg-surface shadow-lift md:inset-x-auto md:bottom-24 md:right-6 md:w-[24rem]">
             <header className="flex items-center gap-3 bg-forest px-4 py-3.5 text-ivory dark:bg-panel">
               <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-champagne text-forest"><Sparkles className="h-4 w-4" /></span>
               <div className="min-w-0 flex-1"><p className="font-display text-base font-semibold leading-tight">AI Concierge</p><p className="text-[0.7rem] text-ivory/65">Reads live demo data · runs in your browser</p></div>

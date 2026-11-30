@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Camera, CameraOff, CheckCircle2, Info, Keyboard, MousePointerClick, Repeat, ScanLine, AlertTriangle, XCircle, Zap, Pause, Play } from 'lucide-react';
+import { Camera, CameraOff, CheckCircle2, Info, Keyboard, MousePointerClick, Repeat, ScanLine, AlertTriangle, XCircle, Zap, Pause, Play, Upload } from 'lucide-react';
 import type { Registration, Role } from '@/types';
 import { useData, type ScanResult } from '@/store/data';
 import { useStaffEvents, useStaffRegistrations } from '@/hooks/useStaffData';
@@ -21,6 +21,7 @@ import { t } from '@/animations/transitions';
 import { useReducedMotionPref } from '@/animations/MotionProvider';
 import { toast } from '@/store/toast';
 import { SwitchPill } from '@/components/motion/SwitchPill';
+import { ScanFlash, flashFor, type ScanFlashState } from '@/components/event/ScanFlash';
 
 type Mode = 'simulator' | 'code' | 'camera';
 interface LogItem { id: string; at: string; result: ScanResult }
@@ -287,12 +288,19 @@ function ResultCard({ r, onUndo }: { r: ScanResult; onUndo?: () => void }) {
   );
 }
 
-function CameraScanner({ ok, onScan, onFallback }: { ok: boolean; onScan: (text: string) => void; onFallback: () => void }) {
+function CameraScanner({ ok, onScan, onFallback }: { ok: boolean; onScan: (text: string) => Promise<ScanResult> | void; onFallback: () => void }) {
   const [state, setState] = useState<'idle' | 'starting' | 'running' | 'error'>('idle');
   const [err, setErr] = useState('');
+  const [flash, setFlash] = useState<ScanFlashState | null>(null);
+  const [uploading, setUploading] = useState(false);
   const ref = useRef<{ stop: () => Promise<void>; isScanning?: boolean } | null>(null);
   const lastRef = useRef<{ t: string; at: number }>({ t: '', at: 0 });
   const cb = useRef(onScan); cb.current = onScan;
+  const fire = (success: boolean) => {
+    const next = flashFor(success);
+    setFlash(next);
+    window.setTimeout(() => setFlash((f) => (f?.id === next.id ? null : f)), 1100);
+  };
   const stop = useCallback(async () => { try { if (ref.current) await ref.current.stop(); } catch { /* ignore */ } ref.current = null; setState('idle'); }, []);
   useEffect(() => () => { void stop(); }, [stop]);
   const start = async () => {
@@ -326,25 +334,55 @@ function CameraScanner({ ok, onScan, onFallback }: { ok: boolean; onScan: (text:
           const now = Date.now();
           if (text === lastRef.current.t && now - lastRef.current.at < 2500) return;
           lastRef.current = { t: text, at: now };
-          cb.current(text);
+          void Promise.resolve(cb.current(text))
+            .then((r) => fire(!r || r.status === 'success'))
+            .catch(() => fire(false));
         },
         () => { /* frame without code */ },
       );
       setState('running');
     } catch (e) { setState('error'); setErr(e instanceof Error ? e.message : String(e)); ref.current = null; }
   };
+
+  /** Decode a QR from a saved image — works on devices with no camera. */
+  const upload = async (file: File | undefined) => {
+    if (!file) return;
+    setUploading(true); setErr('');
+    try {
+      await stop();
+      const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import('html5-qrcode');
+      const reader = new Html5Qrcode('qr-upload', { verbose: false, useBarCodeDetectorIfSupported: false, formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE] });
+      const text = await reader.scanFile(file, false);
+      reader.clear();
+      void Promise.resolve(cb.current(text))
+        .then((r) => fire(!r || r.status === 'success'))
+        .catch(() => fire(false));
+    } catch (e) {
+      fire(false);
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally { setUploading(false); }
+  };
   if (!ok) return <div className="bento p-6"><EmptyState icon={CameraOff} title="Camera not available here" message="Browsers only allow camera access on HTTPS or localhost, with permission. Use the simulator for the demo." action={<Button onClick={onFallback}>Use simulator</Button>} /></div>;
   return (
     <div className="bento overflow-hidden">
       <div className="relative aspect-video max-h-[420px] w-full bg-forest">
         <div id="qr-reader" className="h-full w-full" />
+        <div id="qr-upload" className="hidden" />
         {state !== 'running' && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center text-ivory">
+          <div className="absolute inset-0 z-[2] flex flex-col items-center justify-center gap-3 p-6 text-center text-ivory">
             <div className="relative h-40 w-40 rounded-2xl border-2 border-dashed border-champagne/70"><ScanLine className="absolute inset-0 m-auto h-12 w-12 text-champagne" /></div>
-            {state === 'error' ? <><p className="font-semibold">Couldn’t start the camera</p><p className="max-w-sm text-sm text-ivory/70">{err || 'Permission denied or no camera found.'}</p></> : <p className="text-sm text-ivory/80">Point the camera at a guest’s pass QR.</p>}
+            {state === 'error' ? <>
+              <p className="font-semibold">Couldn’t start the camera</p>
+              <p className="max-w-sm text-sm text-ivory/70">{err.includes('NotFoundError') ? 'No camera found on this device. Try uploading the QR image or enter the code instead.' : err || 'Permission denied or no camera found.'}</p>
+              <label className="press flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-ivory/30 px-3 text-sm font-semibold">
+                <Upload className="h-4 w-4" />{uploading ? 'Reading…' : 'Upload QR image'}
+                <input type="file" accept="image/*" className="sr-only" disabled={uploading} onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ''; }} />
+              </label>
+            </> : <p className="text-sm text-ivory/80">Point the camera at a guest’s pass QR.</p>}
           </div>
         )}
         {state === 'running' && <div className="pointer-events-none absolute inset-x-[15%] top-1/2 h-0.5 animate-pulse bg-champagne shadow-[0_0_12px_2px_rgb(var(--c-champagne)/0.7)]" />}
+        <ScanFlash flash={flash} />
       </div>
       <div className="flex flex-wrap gap-2 p-4">
         {state === 'running' ? <Button variant="secondary" icon={<CameraOff className="h-4 w-4" />} onClick={stop}>Stop camera</Button> : <Button icon={<Camera className="h-4 w-4" />} loading={state === 'starting'} onClick={start}>{state === 'error' ? 'Try again' : 'Start camera'}</Button>}

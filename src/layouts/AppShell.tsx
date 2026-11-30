@@ -6,7 +6,6 @@ import { page } from '@/animations/variants';
 import type { Role } from '@/types';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
-import { MobileNav } from './MobileNav';
 import { CommandPalette } from './CommandPalette';
 import { Concierge } from '@/components/studio/Concierge';
 import { WorkspaceSkeleton, SuspenseReveal, RouteGate } from '@/components/skeletons/RouteSkeleton';
@@ -25,11 +24,12 @@ function FrozenOutlet() {
   return frozen;
 }
 
-/** Role workspace shell: grouped icon-rail sidebar on md+ (opens on hover; toggle on touch), bottom nav on phones. */
+/** Role workspace shell: one grouped sidebar for every screen — a hover rail on md+, a drawer on phones. */
 export function AppShell({ role }: { role: Role }) {
   useStaffEvents();
   useStaffVenues();
   const [search, setSearch] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const loc = useLocation();
   const conciergeOpen = useUI((s) => s.conciergeOpen);
 
@@ -39,6 +39,7 @@ export function AppShell({ role }: { role: Role }) {
   useSeo({ title: `${navLabel ?? 'Studio'} · ${ROLE_SHORT[role]}` }, 0);
   // Scroll padding for sticky chrome only applies inside the shell (the public site has its own masthead).
   useEffect(() => { const h = document.documentElement; h.classList.add('app-scroll'); return () => h.classList.remove('app-scroll'); }, []);
+  useEffect(() => setMobileNavOpen(false), [loc.pathname]);
   const toTop = () => window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -53,9 +54,9 @@ export function AppShell({ role }: { role: Role }) {
   return (
     <div className="flex min-h-dvh">
       <a href="#main" className="sr-only z-[100] rounded-lg bg-brand px-4 py-2 text-brand-ink focus:not-sr-only focus:fixed focus:left-3 focus:top-3">Skip to content</a>
-      <Sidebar role={role} />
+      <Sidebar role={role} mobileOpen={mobileNavOpen} onMobileClose={() => setMobileNavOpen(false)} />
       <div className="flex min-w-0 flex-1 flex-col" data-sb-flip>
-        <Topbar role={role} onSearch={() => setSearch(true)} />
+        <Topbar role={role} onSearch={() => setSearch(true)} onMenu={() => setMobileNavOpen(true)} />
         <main id="main" className="pb-safe-nav mx-auto w-full max-w-content flex-1 px-[var(--space-page)] pt-5 md:pt-8" tabIndex={-1}>
           {/* Page transition: quick fade-out (120ms) → fade/rise-in (240ms). mode="wait" prevents overlapping pages during rapid navigation. */}
           <AnimatePresence mode="wait" onExitComplete={toTop}>
@@ -73,7 +74,6 @@ export function AppShell({ role }: { role: Role }) {
           </AnimatePresence>
         </main>
       </div>
-      <MobileNav role={role} />
       <CommandPalette open={search} onClose={() => setSearch(false)} role={role} />
       <Concierge role={role} />
     </div>

@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type PointerEvent as RPointerEvent, type RefObject } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ChevronsLeft } from 'lucide-react';
+import { ChevronsLeft, LogOut, Moon, Sun } from 'lucide-react';
 import type { Role } from '@/types';
 import { NAV, activeNavTo, type NavItem } from './nav';
 import { LogoMark } from '@/components/brand/Logo';
@@ -14,6 +14,8 @@ import { useMediaQuery } from '@/hooks/useMedia';
 import { useReducedMotionPref } from '@/animations/MotionProvider';
 import { markAlertsSeen, useNewAlertCount } from '@/lib/alerts';
 import { preloadRoute } from '@/routes/preload';
+import { useIsDark } from '@/components/ui/Charts';
+import { useSignOut } from '@/components/brand/SignOut';
 
 /** Panel widths. The panel is always laid out at full width; collapsing only moves its clip edge. */
 export const SIDEBAR_W = { expanded: 248, collapsed: 72 } as const;
@@ -29,7 +31,8 @@ const CLOSE_GRACE = 60;
 const GLIDE = { type: 'tween', duration: 0.32, ease: [0.16, 1, 0.3, 1] } as const;
 
 /**
- * Workspace sidebar (md+; phones use the bottom bar in MobileNav).
+ * Workspace sidebar — the same navigation on every screen. md+: a 72px icon rail at rest,
+ * expanding on hover/focus/pin. Phones: a 248px drawer opened from the topbar menu button.
  *
  * States: a 72px icon rail at rest; expanded (248px) while hovered, while keyboard focus is inside,
  * or when pinned with the toggle. Pinned (≥1024px) pushes the page; hover/focus expansion floats
@@ -41,7 +44,7 @@ const GLIDE = { type: 'tween', duration: 0.32, ease: [0.16, 1, 0.3, 1] } as cons
  * (FLIP) on the same curve instead of animating widths. A single hover highlight glides between
  * items instead of each row fading on its own.
  */
-export function Sidebar({ role }: { role: Role }) {
+export function Sidebar({ role, mobileOpen = false, onMobileClose }: { role: Role; mobileOpen?: boolean; onMobileClose?: () => void }) {
   const { pathname } = useLocation();
   const userId = useSession((s) => s.userId);
   const alerts = useNewAlertCount(userId);
@@ -50,25 +53,29 @@ export function Sidebar({ role }: { role: Role }) {
   const reduced = useReducedMotionPref();
   const canHover = useMediaQuery('(hover: hover) and (pointer: fine)');
   const wide = useMediaQuery('(min-width: 1024px)');
+  const small = useMediaQuery('(max-width: 767px)');
   const pinPref = useUI((s) => s.sidebarPinned);
   const setUI = useUI((s) => s.set);
+  const dark = useIsDark();
+  const signOut = useSignOut();
   const pinned = wide && pinPref;
+  const drawer = small && mobileOpen;
 
   const [hover, setHover] = useState(false);
   const [focusIn, setFocusIn] = useState(false);
   const [overlay, setOverlay] = useState(false);
-  const expanded = pinned || hover || focusIn || overlay;
+  const expanded = drawer || pinned || hover || focusIn || overlay;
   const floating = expanded && !pinned;
 
   const asideRef = useRef<HTMLElement>(null);
   // Latest values for event handlers, so hover can flip the DOM state synchronously — the CSS
   // transition starts in the same frame as the pointer event instead of after a React render.
-  const live = useRef({ pinned, focusIn, overlay });
-  live.current = { pinned, focusIn, overlay };
+  const live = useRef({ pinned, focusIn, overlay, drawer });
+  live.current = { pinned, focusIn, overlay, drawer };
   const paint = (hovered: boolean) => {
     const el = asideRef.current; if (!el) return;
-    const { pinned: pn, focusIn: fi, overlay: ov } = live.current;
-    const exp = pn || hovered || fi || ov;
+    const { pinned: pn, focusIn: fi, overlay: ov, drawer: dr } = live.current;
+    const exp = dr || pn || hovered || fi || ov;
     el.dataset.collapsed = String(!exp);
     el.dataset.floating = String(exp && !pn);
   };
@@ -103,17 +110,25 @@ export function Sidebar({ role }: { role: Role }) {
     if (!expanded || pinned) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      setOverlay(false); setFocusIn(false); setHover(false); suppress.current = true;
+      setOverlay(false); onMobileClose?.(); setFocusIn(false); setHover(false); suppress.current = true;
       if (asideRef.current?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
     };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
-  }, [expanded, pinned]);
+  }, [expanded, pinned, onMobileClose]);
+  // A phone drawer covers the page — stop the body from scrolling behind it.
+  useEffect(() => {
+    if (!drawer) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = prev; };
+  }, [drawer]);
 
   // ---- pin / unpin: the page slides with a transform (FLIP) on the panel's curve
   const flipFrom = useRef<Map<Element, number> | null>(null);
   const toggle = () => {
     window.clearTimeout(timer.current);
+    if (drawer) { onMobileClose?.(); return; }
     if (!wide) { setOverlay((o) => !o); return; }
     const next = !pinPref;
     if (!reduced) flipFrom.current = new Map([...document.querySelectorAll('[data-sb-flip]')].map((el) => [el, el.getBoundingClientRect().left]));
@@ -135,7 +150,7 @@ export function Sidebar({ role }: { role: Role }) {
   const groups = NAV[role].filter((g) => !g.pinned);
   const footer = NAV[role].filter((g) => g.pinned);
   const badgeOf = (it: NavItem) => (it.badge === 'notifications' ? alerts : it.badge === 'pending' ? pending : 0);
-  const onItemClick = useCallback((it: NavItem) => { if (it.badge === 'notifications') markAlertsSeen(userId); }, [userId]);
+  const onItemClick = useCallback((it: NavItem) => { if (it.badge === 'notifications') markAlertsSeen(userId); if (drawer) onMobileClose?.(); }, [userId, drawer, onMobileClose]);
 
   // ---- scroll area (no visible scrollbar): edge fades say "there's more"; keep the active item in view
   const scroller = useRef<HTMLDivElement>(null);
@@ -173,14 +188,15 @@ export function Sidebar({ role }: { role: Role }) {
   return (
     <>
       <AnimatePresence>
-        {overlay && (
-          <motion.div key="sb-scrim" className="fixed inset-0 z-30 hidden bg-[rgb(0_0_0/0.35)] md:block" onClick={() => setOverlay(false)} aria-hidden
+        {(overlay || drawer) && (
+          <motion.div key="sb-scrim" className="fixed inset-0 z-30 bg-[rgb(0_0_0/0.35)]" onClick={() => { setOverlay(false); onMobileClose?.(); }} aria-hidden
             initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : 0.22, ease: [0.16, 1, 0.3, 1] }} />
         )}
       </AnimatePresence>
       <aside ref={asideRef} aria-label="Primary" data-no-press data-collapsed={!expanded} data-floating={floating} data-pinned={pinned}
         onPointerLeave={() => { suppress.current = false; }} onFocus={onFocus} onBlur={onBlur}
-        className="sb sticky top-0 z-40 hidden h-dvh shrink-0 md:block" style={{ width: pinned ? SIDEBAR_W.expanded : SIDEBAR_W.collapsed }}>
+        className={cn('sb h-dvh shrink-0', drawer ? 'fixed left-0 top-0 z-40 block' : 'sticky top-0 z-40 hidden md:block')}
+        style={{ width: drawer || pinned ? SIDEBAR_W.expanded : SIDEBAR_W.collapsed }}>
         <span aria-hidden className="sb-edge" />
         <div ref={panelRef} className="sb-panel absolute inset-y-0 left-0" style={{ width: SIDEBAR_W.expanded }}
           onPointerEnter={enterPanel} onPointerLeave={(e) => leaveTo(e, toggleRef)}>
@@ -220,17 +236,27 @@ export function Sidebar({ role }: { role: Role }) {
                 {g.items.map(renderItem)}
               </Section>
             ))}
+            {drawer && (
+              <div className="mt-2 grid grid-cols-2 gap-2 border-t border-rail-ink/[0.08] pt-3">
+                <button onClick={() => setUI({ theme: dark ? 'light' : 'dark' })} className="sb-item sb-focus flex h-10 items-center justify-center gap-2 rounded-[10px] text-[0.78rem] font-semibold text-rail-ink/80">
+                  {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}{dark ? 'Light mode' : 'Dark mode'}
+                </button>
+                <button onClick={() => { onMobileClose?.(); signOut(); }} className="sb-item sb-focus flex h-10 items-center justify-center gap-2 rounded-[10px] text-[0.78rem] font-semibold text-rail-ink/80">
+                  <LogOut className="h-4 w-4" />Sign out
+                </button>
+              </div>
+            )}
           </div>
           </div>
         </div>
 
         {/* Open/close: a handle on the panel edge, level with Settings. It rides the edge on the same
             curve, so it is always beside Settings and never hidden. Hovering it doesn't open the rail. */}
-        <Tooltip label={wide ? (pinPref ? 'Collapse sidebar' : 'Keep sidebar open') : overlay ? 'Close sidebar' : 'Open sidebar'} side="right" offset={10}>
+        <Tooltip label={drawer ? 'Close navigation' : wide ? (pinPref ? 'Collapse sidebar' : 'Keep sidebar open') : overlay ? 'Close sidebar' : 'Open sidebar'} side="right" offset={10}>
           <button ref={toggleRef} type="button" onClick={toggle} data-testid="sb-toggle"
             onPointerLeave={(e) => { if (hover) leaveTo(e, panelRef); }}
-            aria-expanded={wide ? pinPref : overlay} aria-controls="sb-nav"
-            aria-label={wide ? (pinPref ? 'Collapse sidebar' : 'Expand sidebar') : overlay ? 'Close sidebar' : 'Open sidebar'}
+            aria-expanded={drawer || (wide ? pinPref : overlay)} aria-controls="sb-nav"
+            aria-label={drawer ? 'Close navigation' : wide ? (pinPref ? 'Collapse sidebar' : 'Expand sidebar') : overlay ? 'Close sidebar' : 'Open sidebar'}
             className="sb-toggle sb-focus">
             <ChevronsLeft className="sb-toggle-icon h-4 w-4" strokeWidth={2} aria-hidden />
           </button>

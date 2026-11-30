@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, CameraOff, CheckCircle2, Keyboard, ScanLine, XCircle } from 'lucide-react';
+import { Camera, CameraOff, CheckCircle2, Keyboard, ScanLine, XCircle, Upload } from 'lucide-react';
 import type { Registration } from '@/types';
 import type { ScanResult } from '@/store/data';
 import { useData } from '@/store/data';
@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/Field';
 import { passUrl } from '@/components/ui/QR';
 import { cn, relTime } from '@/lib/utils';
 import { scanTicket as apiScanTicket } from '@/lib/staffApi';
+import { ScanFlash, flashFor, type ScanFlashState } from '@/components/event/ScanFlash';
 
 const LABEL: Record<ScanResult['status'], string> = {
   success: 'Admitted',
@@ -32,20 +33,30 @@ export function QuickScan({ eventId, onCheckedIn }: { eventId: string; onChecked
   const [busy, setBusy] = useState(false);
   const [cameraState, setCameraState] = useState<'idle' | 'starting' | 'running' | 'error'>('idle');
   const [cameraError, setCameraError] = useState('');
+  const [flash, setFlash] = useState<ScanFlashState | null>(null);
+  const [uploading, setUploading] = useState(false);
   const scannerRef = useRef<{ isScanning?: boolean; stop: () => Promise<void> } | null>(null);
   const lastRef = useRef({ text: '', at: 0 });
 
-  const run = useCallback(async (payload: string, method: Registration['checkInMethod']) => {
-    if (busy) return;
+  const fire = (ok: boolean) => {
+    const next = flashFor(ok);
+    setFlash(next);
+    window.setTimeout(() => setFlash((f) => (f?.id === next.id ? null : f)), 1100);
+  };
+
+  const run = useCallback(async (payload: string, method: Registration['checkInMethod']): Promise<ScanResult | null> => {
+    if (busy) return null;
     setBusy(true);
-    const remote = await apiScanTicket(payload, eventId, method);
-    const result = remote ?? localScan(payload, eventId, method, me?.id ?? '');
-    setLast(result);
-    setBusy(false);
-    if (result.status === 'success') {
-      try { navigator.vibrate?.(60); } catch { /* ignore */ }
-      onCheckedIn();
-    }
+    try {
+      const remote = await apiScanTicket(payload, eventId, method);
+      const result = remote ?? localScan(payload, eventId, method, me?.id ?? '');
+      setLast(result);
+      if (result.status === 'success') {
+        try { navigator.vibrate?.(60); } catch { /* ignore */ }
+        onCheckedIn();
+      }
+      return result;
+    } finally { setBusy(false); }
   }, [busy, eventId, localScan, me?.id, onCheckedIn]);
 
   const stop = useCallback(async () => {
@@ -88,7 +99,7 @@ export function QuickScan({ eventId, onCheckedIn }: { eventId: string; onChecked
           const now = Date.now();
           if (text === lastRef.current.text && now - lastRef.current.at < 2500) return;
           lastRef.current = { text, at: now };
-          void run(text, 'camera');
+          void run(text, 'camera').then((r) => fire(!r || r.status === 'success'));
         },
         () => { /* no code in frame */ },
       );
@@ -98,6 +109,25 @@ export function QuickScan({ eventId, onCheckedIn }: { eventId: string; onChecked
       setCameraState('error');
       scannerRef.current = null;
     }
+  };
+
+  /** Decode a QR from a saved image — works on devices with no camera. */
+  const upload = async (file: File | undefined) => {
+    if (!file) return;
+    setUploading(true);
+    try {
+      await stop();
+      const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import('html5-qrcode');
+      const reader = new Html5Qrcode('quick-upload', { verbose: false, useBarCodeDetectorIfSupported: false, formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE] });
+      const text = await reader.scanFile(file, false);
+      reader.clear();
+      const result = await run(text, 'camera');
+      fire(!result || result.status === 'success');
+    } catch (e) {
+      fire(false);
+      setCameraError(e instanceof Error ? e.message : String(e));
+      setCameraState('error');
+    } finally { setUploading(false); }
   };
 
   return (
@@ -116,11 +146,21 @@ export function QuickScan({ eventId, onCheckedIn }: { eventId: string; onChecked
       {mode === 'camera' ? (
         <div className="relative mt-3 aspect-video w-full overflow-hidden rounded-xl bg-forest">
           <div id="quick-qr" className="h-full w-full" />
+          <div id="quick-upload" className="hidden" />
           {cameraState !== 'running' && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center text-ivory">
-              {cameraState === 'error' ? <><CameraOff className="h-6 w-6" /><p className="text-xs">Couldn’t start the camera</p><p className="max-w-sm text-[0.7rem] text-ivory/70">{cameraError || 'Permission denied or no camera found.'}</p><p className="text-[0.7rem] text-ivory/60">Use the code tab or the full scanner instead.</p></> : <p className="text-xs text-ivory/80">Point the camera at a guest’s pass QR.</p>}
+            <div className="absolute inset-0 z-[2] flex flex-col items-center justify-center gap-2 px-4 text-center text-ivory">
+              {cameraState === 'error' ? <>
+                <CameraOff className="h-6 w-6" />
+                <p className="text-xs">Couldn’t start the camera</p>
+                <p className="max-w-sm text-[0.7rem] text-ivory/70">{cameraError.includes('NotFoundError') ? 'No camera found on this device — upload the QR image or use the code tab.' : cameraError || 'Permission denied or no camera found.'}</p>
+                <label className="press flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-ivory/30 px-3 text-xs font-semibold">
+                  <Upload className="h-3.5 w-3.5" />{uploading ? 'Reading…' : 'Upload QR image'}
+                  <input type="file" accept="image/*" className="sr-only" disabled={uploading} onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ''; }} />
+                </label>
+              </> : <p className="text-xs text-ivory/80">Point the camera at a guest’s pass QR.</p>}
             </div>
           )}
+          <ScanFlash flash={flash} />
         </div>
       ) : (
         <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (code.trim()) { void run(code.trim(), 'code'); setCode(''); } }}>

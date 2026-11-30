@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Bell, Check, CheckCheck, Trash2, ChevronDown, ChevronRight, LogOut, Moon, Search, Sun, Settings, RotateCcw, BellOff } from 'lucide-react';
+import { Bell, Check, CheckCheck, Trash2, ChevronDown, ChevronRight, LogOut, Moon, Search, Sun, Settings, RotateCcw, BellOff, Menu as MenuIcon } from 'lucide-react';
 import type { AppNotification, NotificationType, Role } from '@/types';
 import { flatNav, groupOf } from './nav';
 import { Menu } from '@/components/ui/Menu';
@@ -24,7 +24,7 @@ import { t } from '@/animations/transitions';
 import { useSignOut } from '@/components/brand/SignOut';
 import { SwitchPill } from '@/components/motion/SwitchPill';
 
-export function Topbar({ role, onSearch }: { role: Role; onSearch: () => void }) {
+export function Topbar({ role, onSearch, onMenu }: { role: Role; onSearch: () => void; onMenu: () => void }) {
   const user = useCurrentUser();
   const loc = useLocation();
   const navigate = useNavigate();
@@ -39,6 +39,7 @@ export function Topbar({ role, onSearch }: { role: Role; onSearch: () => void })
   return (
     <header className="sticky top-0 z-30 border-b border-sage/35 bg-ivory/85 backdrop-blur-xl backdrop-saturate-150 dark:border-line dark:bg-bg/85" style={{ paddingTop: 'var(--safe-top)' }}>
       <div className="flex h-[60px] items-center gap-2 px-[var(--space-page)] md:h-[68px] md:gap-3">
+        <button onClick={onMenu} className="press flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-ink/80 hover:bg-surface2 md:hidden" aria-label="Open navigation menu" data-testid="nav-menu"><MenuIcon className="h-5 w-5" /></button>
         <Link to={base} className="press rounded-xl md:hidden" aria-label="Eventopia — go to dashboard"><LogoMark size={30} /></Link>
 
         {/* Animated breadcrumb */}
