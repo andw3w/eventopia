@@ -21,13 +21,22 @@ import { authRouter } from './routes/auth';
 
 export const app = express();
 
+/** Browsers send Origin without a trailing slash; tolerate one in configured values. */
+const normalizeOrigin = (value: string) => value.trim().replace(/\/+$/, '').toLowerCase();
+const allowedOrigins = new Set([
+  ...env.corsOrigins.map(normalizeOrigin),
+  normalizeOrigin(env.APP_URL),
+]);
+
 app.use(helmet());
 app.use(
   cors({
     credentials: true,
     origin: (origin, callback) => {
       // Allow same-origin/server-to-server calls with no Origin header, and `*` for forwarded/tunnel URLs.
-      if (!origin || env.corsOrigins.includes('*') || env.corsOrigins.includes(origin)) return callback(null, true);
+      if (!origin || allowedOrigins.has('*') || allowedOrigins.has(normalizeOrigin(origin))) {
+        return callback(null, true);
+      }
       callback(new Error(`Origin ${origin} is not allowed.`));
     },
   }),
