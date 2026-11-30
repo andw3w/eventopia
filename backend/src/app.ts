@@ -45,7 +45,12 @@ app.use(express.json({ limit: '6mb' })); // posters/avatars may be data URLs
 app.use(morgan('dev'));
 
 app.get('/health', (_req, res) => {
-  res.json({ ok: true, service: 'eventopia-api', time: new Date().toISOString() });
+  res.json({
+    ok: true,
+    service: 'eventopia-api',
+    time: new Date().toISOString(),
+    debug: { appUrl: env.APP_URL, corsOrigins: env.corsOrigins, allowed: [...allowedOrigins] },
+  });
 });
 
 app.use('/api/public', publicRouter);
