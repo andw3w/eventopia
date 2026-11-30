@@ -198,7 +198,8 @@ export function useStaffEvaluations(eventIds: string[]) {
 }
 
 export function useAdminWorkspaceData(enabled: boolean) {
-  const eventIds = useData((state) => state.events.map((event) => event.id));
+  const events = useData((state) => state.events);
+  const eventIds = useMemo(() => events.map((event) => event.id), [events]);
   const { error: registrationsError } = useStaffRegistrations('all', enabled ? eventIds : []);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
