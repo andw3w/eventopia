@@ -182,3 +182,7 @@ src/
 - Camera scanning depends on the browser (HTTPS or localhost). Use the simulator or code entry as a fallback.
 - PDFs use built-in fonts to stay small.
 - English only; prices in USD.
+
+
+
+
