@@ -25,20 +25,21 @@ export default function AdminHome() {
   const live = s.events.filter((e) => e.status === 'published' && isUpcoming(e));
   const openReports = s.reports.filter((r) => r.status === 'open' || r.status === 'reviewing');
   const openTickets = s.tickets.filter((t) => t.status !== 'closed');
-  const guests = new Set(s.registrations.filter((r) => r.status === 'approved').map((r) => r.userId)).size;
+  const guests = new Set(s.registrations.filter((r) => r.status === 'approved' && r.rsvp === 'accepted').map((r) => r.userId)).size;
   const nearCap = live.map((e) => ({ e, st: eventStats(s, e) })).filter((x) => x.st.confirmed / Math.max(1, x.e.maxParticipants) >= 0.9);
 
-  // 8 weeks of applications + confirmations
+  // Eight registration cohorts with application and current confirmed-RSVP counts.
   const weeks = useMemo(() => {
     const out: { label: string; apps: number; confirmed: number }[] = [];
     const now = Date.now();
     for (let w = 7; w >= 0; w--) {
       const from = now - (w + 1) * 7 * 864e5, to = now - w * 7 * 864e5;
       const inW = (iso?: string) => !!iso && new Date(iso).getTime() >= from && new Date(iso).getTime() < to;
-      out.push({ label: fmtDate(new Date(to).toISOString(), 'MMM d'), apps: s.registrations.filter((r) => inW(r.registeredAt)).length, confirmed: s.invitations.filter((i) => i.response === 'accepted' && inW(i.respondedAt)).length });
+      const cohort = s.registrations.filter((r) => inW(r.registeredAt));
+      out.push({ label: fmtDate(new Date(to).toISOString(), 'MMM d'), apps: cohort.length, confirmed: cohort.filter((r) => r.status === 'approved' && r.rsvp === 'accepted').length });
     }
     return out;
-  }, [s.registrations, s.invitations]);
+  }, [s.registrations]);
   const max = Math.max(1, ...weeks.map((w) => w.apps));
 
   const alerts = [
@@ -88,7 +89,7 @@ export default function AdminHome() {
         </motion.div>
         <motion.div {...t(8)} className="lg:col-span-5">
           <Panel aria-labelledby="growth-h" className="h-full">
-            <PanelTitle id="growth-h" sub="Applications vs. confirmed RSVPs, last 8 weeks" to="/admin/analytics" cta="Analytics">Momentum</PanelTitle>
+            <PanelTitle id="growth-h" sub="Applications vs. accepted RSVPs by registration week" to="/admin/analytics" cta="Analytics">Momentum</PanelTitle>
             <div className="flex h-44 items-end gap-2" role="img" aria-label={`Applications per week: ${weeks.map((w) => `${w.label} ${w.apps}`).join(', ')}`}>
               {weeks.map((w, i) => (
                 <div key={w.label} className="flex flex-1 flex-col items-center gap-1.5">

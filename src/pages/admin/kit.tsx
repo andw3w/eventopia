@@ -5,7 +5,7 @@ import type { AdminLevel, User } from '@/types';
 import { ADMIN_LEVEL_LABEL } from '@/types';
 import { cn } from '@/lib/utils';
 
-/** What each admin access level may do. Enforced in the UI only — a real backend must re-check. */
+/** What each admin access level may do. The backend enforces the same ability matrix. */
 export type AdminAbility = 'moderate' | 'manageOrganizers' | 'settings' | 'access' | 'communicate';
 const MATRIX: Record<AdminLevel, AdminAbility[]> = {
   owner: ['moderate', 'manageOrganizers', 'settings', 'access', 'communicate'],

@@ -12,6 +12,7 @@ import { isUpcoming } from '@/lib/selectors';
 import { eventPhoto, photoSrc } from '@/lib/eventImages';
 import { cn, fmtDate } from '@/lib/utils';
 import { Panel, PanelTitle, ReadOnlyNote, can } from './kit';
+import { saveAdminPlatform, setAdminEventFeatured } from '@/lib/adminApi';
 
 const MAX_FEATURED = 5;
 
@@ -20,7 +21,6 @@ export default function Content() {
   const me = useCurrentUser()!;
   const p = useData((s) => s.platform[0]);
   const events = useData((s) => s.events);
-  const { updatePlatform, updateEvent } = useData();
   const editable = can(me, 'settings');
   const [eyebrow, setEyebrow] = useState(p?.heroEyebrow ?? '');
   const [subtitle, setSubtitle] = useState(p?.heroSubtitle ?? '');
@@ -29,25 +29,39 @@ export default function Content() {
   const featured = live.filter((e) => e.featured);
   const dirty = !!p && (eyebrow !== p.heroEyebrow || subtitle !== p.heroSubtitle);
 
-  const saveHero = () => {
+  const saveHero = async () => {
     if (subtitle.trim().length < 20) return toast.error('Subtitle is too short', 'Write at least 20 characters.');
-    updatePlatform({ heroEyebrow: eyebrow.trim() || 'events this season', heroSubtitle: subtitle.trim() }, me.id);
+    if (!p) return toast.error('Platform settings have not loaded', 'Refresh the page after the database connection is restored.');
+    const saved = await saveAdminPlatform({ ...p, heroEyebrow: eyebrow.trim() || 'events this season', heroSubtitle: subtitle.trim() });
+    if (!saved) return toast.error('Could not save landing copy', 'The database did not confirm the change.');
+    useData.setState({ platform: [saved] });
     toast.success('Landing copy updated', 'Visible on the landing page now.');
   };
-  const toggleFeatured = (id: string, on: boolean) => {
+  const toggleFeatured = async (id: string, on: boolean) => {
     if (on && featured.length >= MAX_FEATURED) return toast.error(`Up to ${MAX_FEATURED} featured events`, 'Unfeature one first.');
-    updateEvent(id, { featured: on }, me.id);
-    updatePlatform({ featuredEventIds: on ? [...(p?.featuredEventIds ?? []), id] : (p?.featuredEventIds ?? []).filter((x) => x !== id) }, me.id);
+    if (!p) return toast.error('Platform settings have not loaded', 'Refresh the page after the database connection is restored.');
+    if (await setAdminEventFeatured(id, on) !== true) return toast.error('Could not update featured event', 'The database did not confirm the change.');
+    useData.setState((state) => ({ events: state.events.map((event) => event.id === id ? { ...event, featured: on } : event) }));
+    const updatedIds = on ? [...new Set([...p.featuredEventIds, id])] : p.featuredEventIds.filter((eventId) => eventId !== id);
+    const saved = await saveAdminPlatform({ ...p, featuredEventIds: updatedIds });
+    if (!saved) return toast.error('Featured event partially updated', 'The event was updated, but platform settings could not be synchronized.');
+    useData.setState({ platform: [saved] });
   };
-  const toggleCat = (c: EventCategory, enabled: boolean) => {
+  const toggleCat = async (c: EventCategory, enabled: boolean) => {
     const used = live.filter((e) => e.category === c).length;
-    updatePlatform({ disabledCategories: enabled ? (p?.disabledCategories ?? []).filter((x) => x !== c) : [...(p?.disabledCategories ?? []), c] }, me.id);
+    if (!p) return toast.error('Platform settings have not loaded', 'Refresh the page after the database connection is restored.');
+    const disabledCategories = enabled
+      ? p.disabledCategories.filter((category) => category !== c)
+      : [...new Set([...p.disabledCategories, c])];
+    const saved = await saveAdminPlatform({ ...p, disabledCategories });
+    if (!saved) return toast.error('Could not update category settings', 'The database did not confirm the change.');
+    useData.setState({ platform: [saved] });
     toast.success(enabled ? `${c} enabled` : `${c} hidden`, !enabled && used ? `${used} live event${used > 1 ? 's' : ''} keep their category; new events can’t choose it.` : undefined);
   };
 
   return (
     <div className="mx-auto max-w-[1100px]">
-      <PageHeader eyebrow="Communication" title="Landing content" description="What visitors see first. Changes apply instantly to the public site in this browser."
+      <PageHeader eyebrow="Communication" title="Landing content" description="What visitors see first. Changes are saved to platform settings and the public API."
         actions={<Link to="/" target="_blank" className="pill-ghost !h-10"><ExternalLink className="h-4 w-4" aria-hidden />Open landing</Link>} />
       <ReadOnlyNote me={me} need="settings" />
       <div className="grid gap-4 lg:grid-cols-2">

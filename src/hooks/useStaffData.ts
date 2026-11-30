@@ -7,6 +7,10 @@ import type { CampusEvent, EvaluationResponse, Registration, Reservation, Sessio
 import { useData } from '@/store/data';
 import { useCurrentUser } from '@/store/session';
 import { loadEvaluations, loadExpenses, loadMyEvents, loadRegistrations, loadSessions, loadVenues, type RegistrationSnapshot } from '@/lib/staffApi';
+import {
+  loadAdminAnnouncements, loadAdminAudit, loadAdminPlatform, loadAdminReports, loadAdminTemplates,
+  loadAdminTickets, loadAdminUsers,
+} from '@/lib/adminApi';
 
 const EMPTY: RegistrationSnapshot = { registrations: [], users: [] };
 
@@ -191,4 +195,43 @@ export function useStaffEvaluations(eventIds: string[]) {
   }, [idsKey]);
 
   return { loading, error };
+}
+
+export function useAdminWorkspaceData(enabled: boolean) {
+  const eventIds = useData((state) => state.events.map((event) => event.id));
+  const { error: registrationsError } = useStaffRegistrations('all', enabled ? eventIds : []);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    setLoading(true);
+    void Promise.all([
+      loadAdminUsers(),
+      loadAdminReports(),
+      loadAdminAnnouncements(),
+      loadAdminTemplates(),
+      loadAdminTickets(),
+      loadAdminPlatform(),
+      loadAdminAudit(),
+    ]).then(([users, reports, announcements, templates, tickets, platform, audit]) => {
+      if (!alive) return;
+      setError([users, reports, announcements, templates, tickets, platform, audit].some((value) => value === null));
+      useData.setState((state) => {
+        return {
+          ...(users && { users }),
+          ...(reports && { reports }),
+          ...(announcements && { announcements }),
+          ...(templates && { templates }),
+          ...(tickets && { tickets }),
+          ...(platform && { platform: [platform] }),
+          ...(audit && { activities: audit.activities }),
+        };
+      });
+    }).finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, [enabled]);
+
+  return { loading, error: error || registrationsError };
 }

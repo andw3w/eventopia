@@ -12,7 +12,7 @@ import { WorkspaceSkeleton, SuspenseReveal, RouteGate } from '@/components/skele
 import { useUI } from '@/store/ui';
 import { useSeo } from '@/hooks/useSeo';
 import { flatNav, ROLE_SHORT } from './nav';
-import { useStaffEvents, useStaffVenues } from '@/hooks/useStaffData';
+import { useAdminWorkspaceData, useStaffEvents, useStaffVenues } from '@/hooks/useStaffData';
 
 /**
  * Keeps rendering the route it was mounted with. Lets the outgoing page fade out
@@ -28,6 +28,7 @@ function FrozenOutlet() {
 export function AppShell({ role }: { role: Role }) {
   useStaffEvents();
   useStaffVenues();
+  const adminData = useAdminWorkspaceData(role === 'admin');
   const [search, setSearch] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const loc = useLocation();
@@ -58,6 +59,8 @@ export function AppShell({ role }: { role: Role }) {
       <div className="flex min-w-0 flex-1 flex-col" data-sb-flip>
         <Topbar role={role} onSearch={() => setSearch(true)} onMenu={() => setMobileNavOpen(true)} />
         <main id="main" className="pb-safe-nav mx-auto w-full max-w-content flex-1 px-[var(--space-page)] pt-5 md:pt-8" tabIndex={-1}>
+          {role === 'admin' && adminData.loading && <p role="status" className="mb-4 text-sm text-muted">Refreshing admin data from the database…</p>}
+          {role === 'admin' && adminData.error && <p role="alert" className="mb-4 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning">Some admin data could not be refreshed from the database. Previously loaded records may be shown until the connection is restored.</p>}
           {/* Page transition: quick fade-out (120ms) → fade/rise-in (240ms). mode="wait" prevents overlapping pages during rapid navigation. */}
           <AnimatePresence mode="wait" onExitComplete={toTop}>
             <motion.div key={loc.pathname} variants={page} initial="initial" animate="enter" exit="exit">

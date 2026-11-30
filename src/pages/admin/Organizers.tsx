@@ -13,6 +13,7 @@ import { Field, Textarea } from '@/components/ui/Field';
 import { eventStats } from '@/lib/selectors';
 import { fmtDate, relTime } from '@/lib/utils';
 import { Chips, Pill, ReadOnlyNote, can } from './kit';
+import { updateAdminUser } from '@/lib/adminApi';
 
 type F = 'all' | 'pending' | 'approved' | 'flagged' | 'suspended';
 
@@ -20,7 +21,6 @@ type F = 'all' | 'pending' | 'approved' | 'flagged' | 'suspended';
 export default function Organizers() {
   const me = useCurrentUser()!;
   const s = useData();
-  const { reviewOrganizer, setUserStatus } = useData();
   const [sp, setSp] = useSearchParams();
   const [f, setF] = useState<F>((sp.get('filter') as F) || 'all');
   const [q, setQ] = useState('');
@@ -42,19 +42,26 @@ export default function Organizers() {
 
   const review = async (u: User, r: 'approved' | 'flagged') => {
     if (r === 'flagged' && !(await confirm({ title: `Flag ${u.name}?`, message: 'Flagged organizers stay active but are highlighted for monitoring.', confirmLabel: 'Flag for monitoring' }))) return;
-    reviewOrganizer(u.id, r, me.id);
+    const updated = await updateAdminUser(u.id, { review: r });
+    if (!updated) { toast.error('Could not update organizer', 'The database did not confirm the review.'); return; }
+    useData.setState((state) => ({ users: state.users.map((user) => user.id === u.id ? { ...user, ...updated } : user) }));
     toast.success(r === 'approved' ? `${u.name} approved` : `${u.name} flagged`, r === 'approved' ? 'They’ve been notified and can publish events.' : undefined);
   };
-  const doSuspend = () => {
+  const doSuspend = async () => {
     setTried(true);
     if (!suspending || reason.trim().length < 6) return;
-    setUserStatus(suspending.id, 'suspended', reason.trim(), me.id);
+    const updated = await updateAdminUser(suspending.id, { status: 'suspended', suspended_reason: reason.trim() });
+    if (!updated) { toast.error('Could not suspend organizer', 'The database did not confirm the change.'); return; }
+    useData.setState((state) => ({ users: state.users.map((user) => user.id === suspending.id ? { ...user, ...updated } : user) }));
     toast.success(`${suspending.name} suspended`, 'They can no longer sign in. Their events stay visible until you unpublish them.');
     setSuspending(null); setReason(''); setTried(false);
   };
   const reactivate = async (u: User) => {
     if (!(await confirm({ title: `Reactivate ${u.name}?`, message: 'They’ll be able to sign in and manage their events again.', confirmLabel: 'Reactivate' }))) return;
-    setUserStatus(u.id, 'active', undefined, me.id); toast.success(`${u.name} reactivated`);
+    const updated = await updateAdminUser(u.id, { status: 'active' });
+    if (!updated) { toast.error('Could not reactivate organizer', 'The database did not confirm the change.'); return; }
+    useData.setState((state) => ({ users: state.users.map((user) => user.id === u.id ? { ...user, ...updated } : user) }));
+    toast.success(`${u.name} reactivated`);
   };
 
   return (

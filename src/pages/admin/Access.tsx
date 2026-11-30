@@ -1,12 +1,13 @@
 import { Check, KeyRound, Minus } from 'lucide-react';
 import { ADMIN_LEVEL_LABEL, type AdminLevel } from '@/types';
 import { useData } from '@/store/data';
-import { useCurrentUser } from '@/store/session';
+import { useCurrentUser, useSession } from '@/store/session';
 import { confirm } from '@/store/confirm';
 import { toast } from '@/store/toast';
 import { PageHeader, Avatar } from '@/components/ui/Misc';
 import { relTime } from '@/lib/utils';
 import { ABILITY_LABEL, Panel, PanelTitle, Pill, ReadOnlyNote, abilitiesOf, can, levelOf, type AdminAbility } from './kit';
+import { setAdminLevel } from '@/lib/adminApi';
 
 const LEVELS: AdminLevel[] = ['owner', 'moderator', 'analyst'];
 
@@ -15,7 +16,6 @@ export default function Access() {
   const me = useCurrentUser()!;
   const users = useData((s) => s.users);
   const admins = users.filter((u) => u.role === 'admin');
-  const setLevel = useData((s) => s.setAdminLevel);
   const editable = can(me, 'access');
   const owners = admins.filter((u) => levelOf(u) === 'owner').length;
 
@@ -23,7 +23,10 @@ export default function Access() {
     if (from === to) return;
     if (from === 'owner' && owners <= 1) return toast.error('There must be at least one owner', 'Promote someone else to owner first.');
     if (id === me.id && !(await confirm({ title: 'Change your own access level?', message: `You’ll become ${ADMIN_LEVEL_LABEL[to]} and may lose access to this page.`, confirmLabel: 'Change my level', tone: 'danger' }))) return;
-    setLevel(id, to, me.id);
+    const updated = await setAdminLevel(id, to);
+    if (!updated) return toast.error('Could not update access level', 'The database did not confirm the change.');
+    useData.setState((state) => ({ users: state.users.map((user) => user.id === id ? { ...user, ...updated } : user) }));
+    if (id === me.id) useSession.setState((state) => ({ user: state.user ? { ...state.user, adminLevel: to } : null }));
     toast.success(`${name} is now ${ADMIN_LEVEL_LABEL[to]}`);
   };
 
@@ -66,7 +69,7 @@ export default function Access() {
               </tbody>
             </table>
           </div>
-          <p className="mt-4 flex items-start gap-2 text-xs text-muted"><KeyRound className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />Permissions are enforced in this interface only. A production backend must check them on every request.</p>
+          <p className="mt-4 flex items-start gap-2 text-xs text-muted"><KeyRound className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />Access levels are saved in Supabase and checked by the backend on admin mutations.</p>
         </Panel>
       </div>
     </div>

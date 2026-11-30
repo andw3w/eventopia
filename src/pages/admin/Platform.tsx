@@ -10,12 +10,12 @@ import { Button } from '@/components/ui/Button';
 import { Field, Input, Switch } from '@/components/ui/Field';
 import { fmtDate } from '@/lib/utils';
 import { Panel, PanelTitle, Pill, ReadOnlyNote, can } from './kit';
+import { saveAdminPlatform } from '@/lib/adminApi';
 
 /** Platform settings: policies and integrations. Integrations are switches only — nothing is connected in this frontend build. */
 export default function Platform() {
   const me = useCurrentUser()!;
   const p = useData((s) => s.platform[0]);
-  const update = useData((s) => s.updatePlatform);
   const editable = can(me, 'settings');
   const [pol, setPol] = useState<PlatformSettings['policies'] | undefined>(p?.policies);
   useEffect(() => setPol(p?.policies), [p?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -24,18 +24,26 @@ export default function Platform() {
   const errors = { maxCapacity: pol.maxCapacity < 10 || pol.maxCapacity > 10000 ? 'Between 10 and 10,000.' : '', reportAutoHide: pol.reportAutoHide < 0 || pol.reportAutoHide > 50 ? '0 (off) to 50.' : '', guestDataRetentionDays: pol.guestDataRetentionDays < 7 || pol.guestDataRetentionDays > 1095 ? '7 to 1095 days.' : '' };
   const invalid = Object.values(errors).some(Boolean);
 
-  const save = () => { if (invalid) return toast.error('Check the highlighted fields'); update({ policies: pol }, me.id); toast.success('Policies saved'); };
+  const save = async () => {
+    if (invalid) return toast.error('Check the highlighted fields');
+    const saved = await saveAdminPlatform({ ...p, policies: pol });
+    if (!saved) return toast.error('Could not save policies', 'The database did not confirm the change.');
+    useData.setState({ platform: [saved] });
+    toast.success('Policies saved');
+  };
   const toggleInt = async (id: string, on: boolean) => {
     const it = p.integrations.find((i) => i.id === id);
     if (!on && !(await confirm({ title: `Disable ${it?.name}?`, message: 'Features that depend on it will be hidden.', confirmLabel: 'Disable', tone: 'danger' }))) return;
-    update({ integrations: p.integrations.map((i) => (i.id === id ? { ...i, enabled: on } : i)) }, me.id);
+    const saved = await saveAdminPlatform({ ...p, integrations: p.integrations.map((i) => (i.id === id ? { ...i, enabled: on } : i)) });
+    if (!saved) return toast.error('Could not update integration settings', 'The database did not confirm the change.');
+    useData.setState({ platform: [saved] });
     toast.success(`${it?.name} ${on ? 'enabled' : 'disabled'}`);
   };
   const num = (k: keyof PlatformSettings['policies']) => (e: React.ChangeEvent<HTMLInputElement>) => setPol({ ...pol, [k]: Number(e.target.value) });
 
   return (
     <div className="mx-auto max-w-[1000px]">
-      <PageHeader eyebrow="System" title="Platform settings" description={`Policies that apply to every organizer. Last changed ${fmtDate(p.updatedAt, 'MMM d, yyyy HH:mm')}.`} />
+      <PageHeader eyebrow="System" title="Platform settings" description={`Policies saved to the platform database. Last changed ${fmtDate(p.updatedAt, 'MMM d, yyyy HH:mm')}.`} />
       <ReadOnlyNote me={me} need="settings" />
       <div className="space-y-4">
         <Panel aria-labelledby="pol-h">
@@ -49,11 +57,11 @@ export default function Platform() {
               <Field label="Keep guest data (days after event)" htmlFor="p-ret" error={errors.guestDataRetentionDays || undefined}><Input id="p-ret" type="number" value={pol.guestDataRetentionDays} disabled={!editable} invalid={!!errors.guestDataRetentionDays} onChange={num('guestDataRetentionDays')} /></Field>
             </div>
             {editable && <div className="flex gap-2 pt-1"><Button variant="lime" onClick={save} disabled={!dirty}>Save policies</Button>{dirty && <Button variant="ghost" onClick={() => setPol(p.policies)}>Discard</Button>}</div>}
-            <p className="text-xs text-muted">This build stores settings in your browser. A backend would enforce these policies on the server.</p>
+            <p className="text-xs text-muted">Policy values are stored in Supabase. Capacity, review, and retention policies are configuration only until enforced by the corresponding server workflows.</p>
           </div>
         </Panel>
         <Panel aria-labelledby="int-h">
-          <PanelTitle id="int-h" sub="Ready-made hooks for a future backend">Integrations</PanelTitle>
+          <PanelTitle id="int-h" sub="Saved configuration switches; they do not activate external services">Integrations</PanelTitle>
           <ul className="space-y-2">
             {p.integrations.map((i) => (
               <li key={i.id} className="flex items-center gap-3 rounded-2xl border border-ink/10 bg-bg/30 p-3">

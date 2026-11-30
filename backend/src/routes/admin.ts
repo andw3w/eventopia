@@ -1,12 +1,24 @@
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { supabaseAdmin } from '../lib/supabase';
 import { ApiError, asyncHandler, fail, ok, parse } from '../lib/http';
-import { logActivity } from '../lib/services';
+import { logActivity, notify } from '../lib/services';
 import { authenticate, requireRole } from '../middleware/auth';
 
 export const adminRouter = Router();
 adminRouter.use(authenticate, requireRole('admin'));
+
+type AdminAbility = 'moderate' | 'manageOrganizers' | 'settings' | 'access' | 'communicate';
+const ADMIN_ABILITIES: Record<'owner' | 'moderator' | 'analyst', AdminAbility[]> = {
+  owner: ['moderate', 'manageOrganizers', 'settings', 'access', 'communicate'],
+  moderator: ['moderate', 'manageOrganizers', 'communicate'],
+  analyst: [],
+};
+const requireAdminAbility = (ability: AdminAbility): RequestHandler => (req, _res, next) => {
+  const level = req.user?.admin_level ?? 'owner';
+  if (!ADMIN_ABILITIES[level].includes(ability)) return next(new ApiError(403, 'Your admin access level cannot perform this action.'));
+  next();
+};
 
 /* ------------------------------------------------------------------- reports */
 
@@ -34,6 +46,7 @@ adminRouter.get(
 
 adminRouter.patch(
   '/reports/:id',
+  requireAdminAbility('moderate'),
   asyncHandler(async (req, res) => {
     const input = parse(
       z.object({
@@ -62,6 +75,45 @@ adminRouter.patch(
   }),
 );
 
+adminRouter.patch(
+  '/events/:id/status',
+  requireAdminAbility('moderate'),
+  asyncHandler(async (req, res) => {
+    const input = parse(
+      z.object({
+        status: z.enum(['draft', 'published', 'cancelled']),
+        reason: z.string().trim().min(1).max(1000),
+      }),
+      req.body,
+    );
+    const { data: event, error: findError } = await supabaseAdmin
+      .from('events')
+      .select('id,title,organizer_id')
+      .eq('id', req.params.id)
+      .maybeSingle();
+    if (findError) fail(findError);
+    if (!event) throw new ApiError(404, 'Event not found.');
+
+    const { data, error } = await supabaseAdmin
+      .from('events')
+      .update({ status: input.status })
+      .eq('id', event.id)
+      .select()
+      .single();
+    if (error) fail(error);
+
+    await notify(
+      event.organizer_id,
+      'system',
+      input.status === 'published' ? 'Event restored' : input.status === 'draft' ? 'Event unpublished by an admin' : 'Event cancelled by an admin',
+      `${event.title}: ${input.reason}`,
+      `/organizer/events/${event.id}`,
+    );
+    await logActivity(req.user!.id, 'event', `${input.status === 'published' ? 'restored' : input.status === 'draft' ? 'unpublished' : 'cancelled'} ${event.title} — ${input.reason}`);
+    ok(res, data);
+  }),
+);
+
 /* -------------------------------------------------------------- announcements */
 
 const announcementSchema = z.object({
@@ -86,6 +138,7 @@ adminRouter.get(
 
 adminRouter.post(
   '/announcements',
+  requireAdminAbility('communicate'),
   asyncHandler(async (req, res) => {
     const input = parse(announcementSchema, req.body);
     const { data, error } = await supabaseAdmin
@@ -100,6 +153,7 @@ adminRouter.post(
 
 adminRouter.patch(
   '/announcements/:id',
+  requireAdminAbility('communicate'),
   asyncHandler(async (req, res) => {
     const input = parse(announcementSchema.partial(), req.body);
     const { data, error } = await supabaseAdmin
@@ -116,6 +170,7 @@ adminRouter.patch(
 
 adminRouter.delete(
   '/announcements/:id',
+  requireAdminAbility('communicate'),
   asyncHandler(async (req, res) => {
     const { error } = await supabaseAdmin.from('announcements').delete().eq('id', req.params.id);
     if (error) fail(error);
@@ -125,6 +180,7 @@ adminRouter.delete(
 
 adminRouter.post(
   '/announcements/:id/send',
+  requireAdminAbility('communicate'),
   asyncHandler(async (req, res) => {
     const { data: announcement, error } = await supabaseAdmin
       .from('announcements')
@@ -180,6 +236,7 @@ adminRouter.get(
 
 adminRouter.put(
   '/templates/:kind',
+  requireAdminAbility('communicate'),
   asyncHandler(async (req, res) => {
     const kind = parse(
       z.enum([
@@ -234,6 +291,7 @@ adminRouter.get(
 
 adminRouter.patch(
   '/tickets/:id',
+  requireAdminAbility('moderate'),
   asyncHandler(async (req, res) => {
     const input = parse(
       z.object({
@@ -257,6 +315,7 @@ adminRouter.patch(
 
 adminRouter.post(
   '/tickets/:id/reply',
+  requireAdminAbility('moderate'),
   asyncHandler(async (req, res) => {
     const input = parse(z.object({ body: z.string().trim().min(1).max(5000) }), req.body);
 
@@ -301,6 +360,7 @@ adminRouter.get(
 
 adminRouter.patch(
   '/platform',
+  requireAdminAbility('settings'),
   asyncHandler(async (req, res) => {
     const input = parse(
       z.object({
@@ -380,6 +440,10 @@ adminRouter.get(
 
 adminRouter.patch(
   '/users/:id',
+  (req, _res, next) => {
+    const ability = 'admin_level' in req.body || 'role' in req.body ? 'access' : 'manageOrganizers';
+    requireAdminAbility(ability)(req, _res, next);
+  },
   asyncHandler(async (req, res) => {
     const input = parse(
       z.object({
@@ -399,6 +463,26 @@ adminRouter.patch(
     if (input.role && input.role !== 'organizer') update.review = null;
     if (input.status === 'active') update.suspended_reason = null;
 
+    if (input.admin_level !== undefined && input.admin_level !== 'owner') {
+      const { count, error: countError } = await supabaseAdmin
+        .from('users')
+        .select('id', { count: 'exact', head: true })
+        .eq('role', 'admin')
+        .eq('admin_level', 'owner');
+      if (countError) fail(countError);
+      if ((count ?? 0) <= 1) {
+        const { data: target, error: targetError } = await supabaseAdmin
+          .from('users')
+          .select('role,admin_level')
+          .eq('id', req.params.id)
+          .maybeSingle();
+        if (targetError) fail(targetError);
+        if (target?.role === 'admin' && target.admin_level === 'owner') {
+          throw new ApiError(409, 'There must be at least one owner.');
+        }
+      }
+    }
+
     const { data, error } = await supabaseAdmin
       .from('users')
       .update(update)
@@ -408,6 +492,14 @@ adminRouter.patch(
     if (error) fail(error);
     if (!data) throw new ApiError(404, 'User not found.');
 
+    if (input.review === 'approved') {
+      await notify(data.id, 'system', 'Your organizer account is approved', 'You can now publish events on Eventopia.', '/organizer');
+    }
+    if (input.status === 'suspended') {
+      await notify(data.id, 'system', 'Your account was suspended', input.suspended_reason ?? 'Contact the Eventopia administrator for details.', '/login');
+    } else if (input.status === 'active') {
+      await notify(data.id, 'system', 'Your account was reactivated', 'You can sign in to Eventopia again.', '/login');
+    }
     await logActivity(req.user!.id, 'user', `updated account ${data.name}`);
     ok(res, data);
   }),
@@ -429,7 +521,7 @@ adminRouter.get(
 
     let query = supabaseAdmin
       .from('activities')
-      .select('*, actor:users(id,name,email)', { count: 'exact' })
+      .select('*, actor:users(id,name,email,role)', { count: 'exact' })
       .order('created_at', { ascending: false })
       .range(q.offset, q.offset + q.limit - 1);
     if (q.type) query = query.eq('type', q.type);

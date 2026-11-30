@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/Button';
 import { Textarea } from '@/components/ui/Field';
 import { cn, relTime } from '@/lib/utils';
 import { Chips, Pill, ReadOnlyNote, can } from './kit';
+import { replyAdminTicket, setAdminEventStatus, updateAdminReport, updateAdminTicket } from '@/lib/adminApi';
 
 const REASON: Record<ContentReport['reason'], string> = { misleading: 'Misleading', inappropriate: 'Inappropriate', spam: 'Spam', safety: 'Safety concern', other: 'Other' };
 
@@ -36,7 +37,6 @@ export default function Moderation() {
 function Reports() {
   const me = useCurrentUser()!;
   const s = useData();
-  const { handleReport, adminSetEventStatus } = useData();
   const [f, setF] = useState<'open' | 'resolved' | 'all'>('open');
   const [notes, setNotes] = useState<Record<string, string>>({});
   const editable = can(me, 'moderate');
@@ -47,10 +47,24 @@ function Reports() {
     const note = notes[r.id]?.trim();
     if (unpublish) {
       if (!(await confirm({ title: `Unpublish “${e?.title}”?`, message: 'The event disappears from public listings and the organizer is notified with your note.', confirmLabel: 'Unpublish & resolve', tone: 'danger' }))) return;
-      if (e) adminSetEventStatus(e.id, 'draft', note || `Unpublished after a ${REASON[r.reason].toLowerCase()} report.`, me.id);
+      if (e) {
+        const reason = note || `Unpublished after a ${REASON[r.reason].toLowerCase()} report.`;
+        if (await setAdminEventStatus(e.id, 'draft', reason) !== true) {
+          toast.error('Could not unpublish event', 'The database did not confirm the status change.');
+          return;
+        }
+        useData.setState((state) => ({
+          events: state.events.map((event) => event.id === e.id ? { ...event, status: 'draft', updatedAt: new Date().toISOString() } : event),
+        }));
+      }
     }
     if (status === 'dismissed' && !(await confirm({ title: 'Dismiss this report?', message: 'It will be closed without action.', confirmLabel: 'Dismiss' }))) return;
-    handleReport(r.id, status, note || undefined, me.id);
+    const updated = await updateAdminReport(r.id, status, note || undefined);
+    if (!updated) {
+      toast.error('Could not update report', unpublish ? 'The event was unpublished, but the report status was not updated.' : 'The database did not confirm the change.');
+      return;
+    }
+    useData.setState((state) => ({ reports: state.reports.map((report) => report.id === r.id ? updated : report) }));
     toast.success(status === 'reviewing' ? 'Marked as reviewing' : status === 'resolved' ? 'Report resolved' : status === 'open' ? 'Report reopened' : 'Report dismissed');
   };
 
@@ -98,21 +112,31 @@ function Reports() {
 function Support() {
   const me = useCurrentUser()!;
   const s = useData();
-  const { replyTicket, setTicketStatus } = useData();
   const [f, setF] = useState<'active' | 'closed'>('active');
   const [openId, setOpenId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const editable = can(me, 'moderate');
   const list = s.tickets.filter((t) => (f === 'active' ? t.status !== 'closed' : t.status === 'closed')).sort((a, b) => (b.priority === 'high' ? 1 : 0) - (a.priority === 'high' ? 1 : 0) || b.createdAt.localeCompare(a.createdAt));
-  const send = (t: SupportTicket) => {
+  const send = async (t: SupportTicket) => {
     if (draft.trim().length < 2) return toast.error('Write a reply first');
-    replyTicket(t.id, draft, me.id); setDraft('');
+    const updated = await replyAdminTicket(t.id, draft.trim());
+    if (!updated) return toast.error('Could not send reply', 'The database did not confirm the response.');
+    useData.setState((state) => ({ tickets: state.tickets.map((ticket) => ticket.id === t.id ? updated : ticket) }));
+    setDraft('');
     toast.success('Reply recorded', `In a real deployment this would be emailed to ${t.email}.`);
   };
   const close = async (t: SupportTicket) => {
-    if (t.status === 'closed') { setTicketStatus(t.id, 'open', me.id); return toast.success('Ticket reopened'); }
+    if (t.status === 'closed') {
+      const updated = await updateAdminTicket(t.id, { status: 'open' });
+      if (!updated) return toast.error('Could not reopen ticket', 'The database did not confirm the change.');
+      useData.setState((state) => ({ tickets: state.tickets.map((ticket) => ticket.id === t.id ? updated : ticket) }));
+      return toast.success('Ticket reopened');
+    }
     if (!(await confirm({ title: 'Close this ticket?', message: 'You can reopen it later.', confirmLabel: 'Close ticket' }))) return;
-    setTicketStatus(t.id, 'closed', me.id); toast.success('Ticket closed');
+    const updated = await updateAdminTicket(t.id, { status: 'closed' });
+    if (!updated) return toast.error('Could not close ticket', 'The database did not confirm the change.');
+    useData.setState((state) => ({ tickets: state.tickets.map((ticket) => ticket.id === t.id ? updated : ticket) }));
+    toast.success('Ticket closed');
   };
   return (
     <>

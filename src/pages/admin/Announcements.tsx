@@ -12,6 +12,10 @@ import { Modal } from '@/components/ui/Modal';
 import { Field, Input, Textarea, Select } from '@/components/ui/Field';
 import { fmtDate, relTime } from '@/lib/utils';
 import { Pill, ReadOnlyNote, can } from './kit';
+import { DEFAULT_TEMPLATES } from '@/lib/mail';
+import {
+  deleteAdminAnnouncement, saveAdminAnnouncement, saveAdminTemplate, sendAdminAnnouncement,
+} from '@/lib/adminApi';
 
 const AUD: Record<Announcement['audience'], string> = { all: 'All staff', organizers: 'Organizers', admins: 'Admins' };
 
@@ -33,26 +37,37 @@ export default function Announcements() {
 function AnnouncementList() {
   const me = useCurrentUser()!;
   const list = useData((s) => s.announcements);
-  const { saveAnnouncement, sendAnnouncement, deleteAnnouncement } = useData();
   const [edit, setEdit] = useState<Partial<Announcement> | null>(null);
   const [tried, setTried] = useState(false);
   const editable = can(me, 'communicate');
 
-  const save = (andSend: boolean) => {
+  const save = async (andSend: boolean) => {
     setTried(true);
     if (!edit || !edit.title?.trim() || !edit.body?.trim()) return;
-    const id = saveAnnouncement({ id: edit.id, title: edit.title.trim(), body: edit.body.trim(), audience: edit.audience ?? 'organizers', status: edit.status === 'sent' ? 'sent' : 'draft' }, me.id);
-    if (andSend) void doSend(id, edit.title.trim(), true); else toast.success('Draft saved');
+    const saved = await saveAdminAnnouncement({
+      id: edit.id,
+      title: edit.title.trim(),
+      body: edit.body.trim(),
+      audience: edit.audience ?? 'organizers',
+      status: 'draft',
+    });
+    if (!saved) { toast.error('Could not save announcement', 'The database did not confirm the change.'); return; }
+    useData.setState((state) => ({ announcements: [saved, ...state.announcements.filter((item) => item.id !== saved.id)] }));
+    if (andSend) await doSend(saved.id, saved.title, true); else toast.success('Draft saved');
     setEdit(null);
   };
   const doSend = async (id: string, title: string, skipConfirm = false) => {
     if (!skipConfirm && !(await confirm({ title: `Send “${title}”?`, message: 'It will appear in every recipient’s notification centre. This can’t be unsent.', confirmLabel: 'Send now' }))) return;
-    const n = sendAnnouncement(id, me.id);
-    toast.success(`Sent to ${n} ${n === 1 ? 'person' : 'people'}`);
+    const result = await sendAdminAnnouncement(id);
+    if (!result) { toast.error('Could not send announcement', 'The database did not confirm delivery.'); return; }
+    useData.setState((state) => ({ announcements: state.announcements.map((item) => item.id === id ? result.announcement : item) }));
+    toast.success(`Sent to ${result.delivered} ${result.delivered === 1 ? 'person' : 'people'}`);
   };
   const del = async (a: Announcement) => {
     if (!(await confirm({ title: `Delete “${a.title}”?`, message: a.status === 'sent' ? 'Already-delivered notifications stay in inboxes.' : 'This draft will be removed.', confirmLabel: 'Delete', tone: 'danger' }))) return;
-    deleteAnnouncement(a.id, me.id); toast.success('Announcement deleted');
+    if (await deleteAdminAnnouncement(a.id) !== true) { toast.error('Could not delete announcement', 'The database did not confirm the deletion.'); return; }
+    useData.setState((state) => ({ announcements: state.announcements.filter((item) => item.id !== a.id) }));
+    toast.success('Announcement deleted');
   };
 
   return (
@@ -100,7 +115,6 @@ const fill = (t: string) => t.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k: string) => 
 function Templates() {
   const me = useCurrentUser()!;
   const templates = useData((s) => s.templates);
-  const { saveTemplate, resetTemplate } = useData();
   const [selId, setSelId] = useState(templates[0]?.id);
   const sel = templates.find((t) => t.id === selId);
   const [draft, setDraft] = useState<MessageTemplate | undefined>(sel);
@@ -108,10 +122,24 @@ function Templates() {
   const editable = can(me, 'communicate');
   const dirty = !!draft && !!sel && (draft.subject !== sel.subject || draft.body !== sel.body);
 
-  const save = () => { if (!draft) return; if (!draft.subject.trim() || !draft.body.trim()) return toast.error('Subject and body are required'); saveTemplate(draft, me.id); toast.success('Template saved'); };
+  const save = async () => {
+    if (!draft) return;
+    if (!draft.subject.trim() || !draft.body.trim()) return toast.error('Subject and body are required');
+    const saved = await saveAdminTemplate(draft);
+    if (!saved) return toast.error('Could not save template', 'The database did not confirm the change.');
+    useData.setState((state) => ({ templates: state.templates.map((template) => template.id === saved.id ? saved : template) }));
+    setDraft(saved);
+    toast.success('Template saved');
+  };
   const reset = async () => {
     if (!sel || !(await confirm({ title: `Restore the default “${sel.name}”?`, message: 'Your edits to this template will be lost.', confirmLabel: 'Restore default', tone: 'danger' }))) return;
-    resetTemplate(sel.id, me.id); setDraft(useData.getState().templates.find((t) => t.id === sel.id)); toast.success('Default restored');
+    const defaults = DEFAULT_TEMPLATES.find((template) => template.id === sel.id);
+    if (!defaults) return toast.error('Default template is unavailable');
+    const saved = await saveAdminTemplate({ ...defaults, updatedAt: new Date().toISOString() });
+    if (!saved) return toast.error('Could not restore template', 'The database did not confirm the change.');
+    useData.setState((state) => ({ templates: state.templates.map((template) => template.id === saved.id ? saved : template) }));
+    setDraft(saved);
+    toast.success('Default restored');
   };
 
   if (!templates.length) return <EmptyState icon={Mail} title="No templates" />;

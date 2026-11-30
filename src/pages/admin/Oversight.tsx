@@ -13,6 +13,7 @@ import { eventStats, isUpcoming } from '@/lib/selectors';
 import { eventPhoto, photoSrc } from '@/lib/eventImages';
 import { fmtDate } from '@/lib/utils';
 import { Chips, Pill, ReadOnlyNote, can } from './kit';
+import { setAdminEventStatus } from '@/lib/adminApi';
 
 type F = 'all' | 'live' | 'reported' | 'draft' | 'past' | 'cancelled';
 type Act = { e: CampusEvent; to: CampusEvent['status'] };
@@ -21,7 +22,6 @@ type Act = { e: CampusEvent; to: CampusEvent['status'] };
 export default function Oversight() {
   const me = useCurrentUser()!;
   const s = useData();
-  const setStatus = useData((x) => x.adminSetEventStatus);
   const [f, setF] = useState<F>('all');
   const [q, setQ] = useState('');
   const [act, setAct] = useState<Act | null>(null);
@@ -32,10 +32,16 @@ export default function Oversight() {
   const is = (e: CampusEvent, x: F) => x === 'all' || (x === 'live' ? e.status === 'published' && isUpcoming(e) : x === 'reported' ? reps(e.id) > 0 : x === 'draft' ? e.status === 'draft' : x === 'cancelled' ? e.status === 'cancelled' : e.status === 'published' && !isUpcoming(e));
   const rows = useMemo(() => s.events.filter((e) => is(e, f) && (!q || `${e.title} ${e.organizerName} ${e.category}`.toLowerCase().includes(q.toLowerCase()))).sort((a, b) => reps(b.id) - reps(a.id) || b.date.localeCompare(a.date)), [s.events, s.reports, f, q]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const submit = () => {
+  const submit = async () => {
     setTried(true);
     if (!act || reason.trim().length < 6) return;
-    setStatus(act.e.id, act.to, reason.trim(), me.id);
+    if (await setAdminEventStatus(act.e.id, act.to, reason.trim()) !== true) {
+      toast.error('Could not update event', 'The database did not confirm the status change.');
+      return;
+    }
+    useData.setState((state) => ({
+      events: state.events.map((event) => event.id === act.e.id ? { ...event, status: act.to, updatedAt: new Date().toISOString() } : event),
+    }));
     toast.success(act.to === 'published' ? 'Event restored' : act.to === 'draft' ? 'Event unpublished' : 'Event cancelled', 'The organizer has been notified.');
     setAct(null);
   };
@@ -84,7 +90,7 @@ export default function Oversight() {
       <Modal open={!!act} onClose={() => setAct(null)} size="sm"
         title={act ? `${act.to === 'published' ? 'Restore' : act.to === 'draft' ? 'Unpublish' : 'Cancel'} “${act.e.title}”?` : ''}
         description={act?.to === 'cancelled' ? 'Cancelling is visible to guests and can’t be undone by the organizer.' : act?.to === 'draft' ? 'The public page and Apply button disappear until restored.' : 'The event becomes public again.'}
-        footer={<><Button variant="secondary" onClick={() => setAct(null)}>Back</Button><Button variant={act?.to === 'published' ? 'lime' : 'danger'} onClick={submit}>{act?.to === 'published' ? 'Restore' : act?.to === 'draft' ? 'Unpublish' : 'Cancel event'}</Button></>}>
+        footer={<><Button variant="secondary" onClick={() => setAct(null)}>Back</Button><Button variant={act?.to === 'published' ? 'lime' : 'danger'} onClick={() => { void submit(); }}>{act?.to === 'published' ? 'Restore' : act?.to === 'draft' ? 'Unpublish' : 'Cancel event'}</Button></>}>
         <Field label="Reason (sent to the organizer)" htmlFor="ov-reason" required error={tried && reason.trim().length < 6 ? 'Give a short reason (at least 6 characters).' : undefined}>
           <Textarea id="ov-reason" rows={3} value={reason} invalid={tried && reason.trim().length < 6} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Listing contains misleading pricing" />
         </Field>

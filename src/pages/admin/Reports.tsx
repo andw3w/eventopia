@@ -10,11 +10,13 @@ import { downloadReportPDF, type ReportSection } from '@/lib/pdf';
 import { addDaysYMD, downloadText, fmtDate, num, pct, money, todayYMD, toCSV } from '@/lib/utils';
 import { toast } from '@/store/toast';
 import { ROLE_LABEL } from '@/layouts/nav';
+import { useStaffExpenses } from '@/hooks/useStaffData';
 
 type Report = { id: string; title: string; description: string; icon: typeof FileText; build: () => { sections: ReportSection[]; csv: Record<string, unknown>[] } };
 
 export default function Reports() {
   const { users, events, registrations, venues, expenses } = useData();
+  const expenseData = useStaffExpenses(events.map((event) => event.id));
   const [range, setRange] = useState(90);
   const [preview, setPreview] = useState<Report | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -32,7 +34,7 @@ export default function Reports() {
         sections: [
           { heading: 'Key figures', kv: [['Users', num(users.length)], ['Participants', num(users.filter((u) => u.role === 'participant').length)], ['Organizers', num(users.filter((u) => u.role === 'organizer').length)], ['Events', num(evs.length)], ['Registrations', num(totReg)], ['Attendance rate', pct(totAp ? (totAt / totAp) * 100 : 0)]] },
           { heading: 'Events by category', table: { head: ['Category', 'Events', 'Registrations', 'Attended'], rows: [...new Set(evs.map((e) => e.category))].map((c) => { const s = stats.filter((x) => x.e.category === c); return [c, s.length, s.reduce((a, b) => a + b.s.total, 0), s.reduce((a, b) => a + b.s.attended, 0)]; }) } },
-          { heading: 'Notes', note: 'Figures are computed from local demo data in the browser and are not official university statistics.' },
+          { heading: 'Notes', note: 'Report data is loaded from the platform database. PDF and CSV files are generated in your browser.' },
         ],
         csv: stats.map(({ e, s }) => ({ event: e.title, category: e.category, date: e.date, registrations: s.total, approved: s.approved, attended: s.attended })),
       }) },
@@ -77,8 +79,10 @@ export default function Reports() {
 
   return (
     <div>
-      <PageHeader eyebrow="Reports" title="Downloadable reports" description="Generate sample PDF and CSV reports from the current demo data. Everything is produced client-side."
+      <PageHeader eyebrow="Reports" title="Downloadable reports" description="Build PDF and CSV reports from platform data loaded from the database. Files are generated in your browser."
         actions={<Select value={range} onChange={(e) => setRange(Number(e.target.value))} aria-label="Report range"><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option><option value={180}>Last 180 days</option><option value={0}>All time</option></Select>} />
+      {expenseData.loading && <p role="status" className="mb-4 text-sm text-muted">Loading financial records from the database…</p>}
+      {expenseData.error && <p role="alert" className="mb-4 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning">Some financial records could not be refreshed. Financial totals may not reflect the latest database data.</p>}
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {reports.map((r, i) => (
           <article key={r.id} className="card-flat flex flex-col p-5">
