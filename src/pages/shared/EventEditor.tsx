@@ -15,7 +15,7 @@ const savedEventSchema = z.object({ id: z.string().uuid(), slug: z.string() });
 
 export default function EventEditor({ role }: { role: Role }) {
   const { id } = useParams();
-  const me = useCurrentUser()!;
+  const me = useCurrentUser();
   const event = useData((s) => s.events.find((e) => e.id === id));
   const { createEvent, updateEvent } = useData();
   const navigate = useNavigate();
@@ -23,7 +23,8 @@ export default function EventEditor({ role }: { role: Role }) {
   const base = `/${role}`;
 
   if (id && !event) return <div className="card"><EmptyState icon={Lock} title="Event not found" message="It may have been deleted." action={<ButtonLink to={`${base}/events`}>Back to events</ButtonLink>} /></div>;
-  if (event && event.organizerId !== me.id) {
+  if (!me) return <div className="card"><EmptyState icon={Lock} title="Sign in required" message="You need to be signed in to edit events." /></div>;
+  if (event && event.organizerId !== me.id && role !== 'admin') {
     return <div className="card"><EmptyState icon={Lock} title="You can only edit your own events" message={`“${event.title}” belongs to ${event.organizerName}. You can still view its details.`} action={<ButtonLink to={`${base}/events/${event.id}`}>View event</ButtonLink>} /></div>;
   }
 
@@ -33,21 +34,22 @@ export default function EventEditor({ role }: { role: Role }) {
       <PageHeader eyebrow={event ? 'Edit event' : 'Create event'} title={event ? event.title : <>Compose an evening <span className="italic text-gold dark:text-champagne">worth dressing for</span></>} description={event ? 'Schedule or room changes notify registered guests automatically (simulated).' : 'Three steps — basics, schedule & room, tickets & budget. The card on the right updates as you type.'} />
       <EventWizard
         initial={event}
-        organizer={{ id: me.id, name: me.name, email: me.email, authUserId: me.authUserId }}
+        organizer={event
+          ? { id: event.organizerId, name: event.organizerName, email: event.organizerContact, authUserId: me.authUserId }
+          : { id: me.id, name: me.name, email: me.email, authUserId: me.authUserId }}
         submitting={busy}
         onCancel={() => navigate(-1)}
         onSubmit={async (v) => {
           setBusy(true);
           try {
-            if (!me.authUserId) throw new Error('Your organizer profile is not linked to the database. Sign in again before saving.');
-            const payload = JSON.stringify(toBackendEvent(v));
             if (event) {
-              await backendRequest(`/api/events/${event.id}`, savedEventSchema, { method: 'PATCH', body: payload });
+              await backendRequest(`/api/events/${event.id}`, savedEventSchema, { method: 'PATCH', body: JSON.stringify(toBackendEvent(v)) });
               updateEvent(event.id, v, me.id);
               toast.success('Changes saved', event.title);
               navigate(`${base}/events/${event.id}`);
             } else {
-              const remote = await backendRequest('/api/events', savedEventSchema, { method: 'POST', body: payload });
+              if (!me.authUserId) throw new Error('Your organizer profile is not linked to the database. Sign in again before saving.');
+              const remote = await backendRequest('/api/events', savedEventSchema, { method: 'POST', body: JSON.stringify(toBackendEvent(v)) });
               const newId = createEvent({ ...v, id: remote.id, slug: remote.slug }, me.id);
               toast.success(v.status === 'draft' ? 'Draft saved' : 'Event published', v.title);
               navigate(`${base}/events/${newId}`);

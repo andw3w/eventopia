@@ -46,7 +46,7 @@ export default function AdminHome() {
     ...pendingOrgs.map((u) => ({ id: u.id, icon: UserCog, tone: 'champagne', text: `${u.name} is waiting for organizer review`, to: `/admin/organizers?focus=${u.id}`, cta: 'Review' })),
     ...openReports.slice(0, 4).map((r) => ({ id: r.id, icon: Flag, tone: 'danger', text: `“${s.events.find((e) => e.id === r.eventId)?.title}” was reported (${r.reason})`, to: '/admin/moderation', cta: 'Handle' })),
     ...openTickets.filter((t) => t.priority === 'high').map((t) => ({ id: t.id, icon: LifeBuoy, tone: 'warning', text: `High-priority ticket: ${t.subject}`, to: '/admin/moderation?tab=support', cta: 'Reply' })),
-    ...nearCap.slice(0, 2).map(({ e, st }) => ({ id: e.id, icon: AlertTriangle, tone: 'sage', text: `${e.title} is ${Math.round((st.confirmed / e.maxParticipants) * 100)}% full`, to: '/admin/oversight', cta: 'View' })),
+    ...nearCap.slice(0, 2).map(({ e, st }) => ({ id: e.id, icon: AlertTriangle, tone: 'sage', text: `${e.title} is ${Math.round((st.confirmed / Math.max(1, e.maxParticipants)) * 100)}% full`, to: '/admin/oversight', cta: 'View' })),
   ];
 
   const t = (i: number) => ({ initial: reduced ? false as const : { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.6, ease, delay: i * 0.05 } });

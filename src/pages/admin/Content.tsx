@@ -18,7 +18,7 @@ const MAX_FEATURED = 5;
 
 /** Landing content: hero copy, featured events (drive the landing stack and "Featured" section) and public categories. */
 export default function Content() {
-  const me = useCurrentUser()!;
+  const me = useCurrentUser();
   const p = useData((s) => s.platform[0]);
   const events = useData((s) => s.events);
   const editable = can(me, 'settings');
@@ -38,7 +38,7 @@ export default function Content() {
     toast.success('Landing copy updated', 'Visible on the landing page now.');
   };
   const toggleFeatured = async (id: string, on: boolean) => {
-    if (on && featured.length >= MAX_FEATURED) return toast.error(`Up to ${MAX_FEATURED} featured events`, 'Unfeature one first.');
+    if (on && (p?.featuredEventIds.length ?? featured.length) >= MAX_FEATURED) return toast.error(`Up to ${MAX_FEATURED} featured events`, 'Unfeature one first.');
     if (!p) return toast.error('Platform settings have not loaded', 'Refresh the page after the database connection is restored.');
     if (await setAdminEventFeatured(id, on) !== true) return toast.error('Could not update featured event', 'The database did not confirm the change.');
     useData.setState((state) => ({ events: state.events.map((event) => event.id === id ? { ...event, featured: on } : event) }));
@@ -63,7 +63,7 @@ export default function Content() {
     <div className="mx-auto max-w-[1100px]">
       <PageHeader eyebrow="Communication" title="Landing content" description="What visitors see first. Changes are saved to platform settings and the public API."
         actions={<Link to="/" target="_blank" className="pill-ghost !h-10"><ExternalLink className="h-4 w-4" aria-hidden />Open landing</Link>} />
-      <ReadOnlyNote me={me} need="settings" />
+      {me && <ReadOnlyNote me={me} need="settings" />}
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel aria-labelledby="hero-h">
           <PanelTitle id="hero-h" sub="The badge and paragraph beneath the headline">Hero</PanelTitle>

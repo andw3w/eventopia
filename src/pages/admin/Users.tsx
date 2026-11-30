@@ -17,11 +17,14 @@ import { ROLE_LABEL } from '@/layouts/nav';
 import { confirm } from '@/store/confirm';
 import { toast } from '@/store/toast';
 import { downloadText, fmtDate, relTime, toCSV } from '@/lib/utils';
+import { updateAdminUser } from '@/lib/adminApi';
 
 const roleTone = { admin: 'champagne', organizer: 'brand', participant: 'neutral' } as const;
 
 export default function Users() {
-  const me = useCurrentUser()!;
+  const me = useCurrentUser();
+  const meId = me?.id ?? '';
+  const isRemote = !!me?.authUserId;
   const { users, registrations, events, updateUser, deleteUser } = useData();
   const [q, setQ] = useState('');
   const [role, setRole] = useState<'all' | Role>('all');
@@ -35,22 +38,36 @@ export default function Users() {
     (!q || `${u.name} ${u.email} ${u.department} ${u.studentId ?? ''}`.toLowerCase().includes(q.toLowerCase()))), [users, q, role, status]);
 
   const regCount = (id: string) => registrations.filter((r) => r.userId === id).length;
+  /** Staff changes go through the API; guest/demo records stay local. */
+  const persist = async (u: User, patch: Parameters<typeof updateAdminUser>[1], local: Partial<User>) => {
+    if (isRemote && u.role !== 'participant') {
+      const updated = await updateAdminUser(u.id, patch);
+      if (!updated) { toast.error('Could not save changes', 'The database did not confirm the change.'); return false; }
+      useData.setState((state) => ({ users: state.users.map((x) => x.id === u.id ? { ...x, ...updated } : x) }));
+      return true;
+    }
+    updateUser(u.id, local, meId);
+    return true;
+  };
   const toggleStatus = async (u: User) => {
-    if (u.id === me.id) return toast.error('You can’t suspend your own account');
+    if (u.id === meId) return toast.error('You can’t suspend your own account');
     const next = u.status === 'active' ? 'suspended' : 'active';
     if (next === 'suspended' && !(await confirm({ title: `Suspend ${u.name}?`, message: 'They will not be able to sign in until reactivated.', confirmLabel: 'Suspend', tone: 'danger' }))) return;
-    updateUser(u.id, { status: next }, me.id);
+    if (!await persist(u, { status: next }, { status: next })) return;
     toast.success(next === 'active' ? 'Account reactivated' : 'Account suspended', u.name);
   };
   const remove = async (u: User) => {
-    if (u.id === me.id) return toast.error('You can’t delete your own account');
+    if (u.id === meId) return toast.error('You can’t delete your own account');
     if (!(await confirm({ title: `Delete ${u.name}?`, message: 'This removes the account and their registrations from the demo data.', confirmLabel: 'Delete', tone: 'danger' }))) return;
-    deleteUser(u.id, me.id);
+    deleteUser(u.id, meId);
     toast.success('User deleted');
   };
   const bulk = async (s: 'active' | 'suspended') => {
-    const ids = selected.filter((id) => id !== me.id);
-    ids.forEach((id) => updateUser(id, { status: s }, me.id));
+    const ids = selected.filter((id) => id !== meId);
+    for (const id of ids) {
+      const u = users.find((x) => x.id === id);
+      if (u && !await persist(u, { status: s }, { status: s })) return;
+    }
     setSelected([]);
     toast.success(`${ids.length} account(s) ${s === 'active' ? 'reactivated' : 'suspended'}`);
   };
@@ -61,7 +78,7 @@ export default function Users() {
         { label: 'View profile', icon: Eye, onSelect: () => setViewing(u) },
         { label: 'Edit', icon: Pencil, onSelect: () => setEditing(u) },
         { label: u.status === 'active' ? 'Suspend' : 'Reactivate', icon: u.status === 'active' ? Ban : CheckCircle2, onSelect: () => toggleStatus(u) },
-        { label: 'Delete', icon: Trash2, danger: true, onSelect: () => remove(u) },
+        ...(isRemote ? [] : [{ label: 'Delete', icon: Trash2, danger: true, onSelect: () => remove(u) }]),
       ]} />
   );
 
@@ -125,7 +142,7 @@ export default function Users() {
           )} />
       </div>
 
-      <UserForm open={editing !== null} user={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />
+      <UserForm open={editing !== null} user={editing === 'new' ? null : editing} isRemote={isRemote} onClose={() => setEditing(null)} />
       <Drawer open={!!viewing} onClose={() => setViewing(null)} title="User profile">
         {viewing && (() => {
           const regs = registrations.filter((r) => r.userId === viewing.id);
@@ -165,27 +182,38 @@ const schema = z.object({
 });
 type V = z.infer<typeof schema>;
 
-function UserForm({ open, user, onClose }: { open: boolean; user: User | null; onClose: () => void }) {
-  const me = useCurrentUser()!;
+function UserForm({ open, user, isRemote, onClose }: { open: boolean; user: User | null; isRemote: boolean; onClose: () => void }) {
+  const me = useCurrentUser();
   const { users, addUser, updateUser } = useData();
+  const remoteStaff = isRemote && !!user && user.role !== 'participant';
   const { register, handleSubmit, reset, setError, formState: { errors } } = useForm<V>({ resolver: zodResolver(schema), values: user ? { name: user.name, email: user.email, role: user.role, department: user.department, studentId: user.studentId ?? '', status: user.status } : { name: '', email: '', role: 'participant', department: '', studentId: '', status: 'active' } });
   const submit = async (v: V) => {
     if (users.some((u) => u.email.toLowerCase() === v.email.toLowerCase() && u.id !== user?.id)) return setError('email', { message: 'Email already in use.' });
-    if (user) { updateUser(user.id, { ...v, studentId: v.studentId || undefined }, me.id); toast.success('User updated', v.name); }
-    else if (v.role === 'participant') { addUser({ ...v, studentId: v.studentId || undefined }, me.id); toast.success('Guest record created', `${v.name} has no sign-in — guests use RSVP links.`); }
+    if (user) {
+      if (remoteStaff) {
+        const updated = await updateAdminUser(user.id, { status: v.status, department: v.department });
+        if (!updated) return toast.error('Could not update user', 'The database did not confirm the change.');
+        useData.setState((state) => ({ users: state.users.map((x) => x.id === user.id ? { ...x, ...updated } : x) }));
+        toast.success('User updated', updated.name);
+      } else {
+        updateUser(user.id, { ...v, studentId: v.studentId || undefined }, me?.id ?? '');
+        toast.success('User updated', v.name);
+      }
+    }
+    else if (v.role === 'participant') { addUser({ ...v, studentId: v.studentId || undefined }, me?.id ?? ''); toast.success('Guest record created', `${v.name} has no sign-in — guests use RSVP links.`); }
     else return setError('role', { message: 'Create staff sign-in accounts through Supabase Auth or the backend provisioning script.' });
     reset(); onClose();
   };
   return (
-    <Modal open={open} onClose={onClose} title={user ? 'Edit user' : 'Add user'} description={user ? user.email : 'Add a guest profile here. Staff sign-in accounts must be provisioned through Supabase Auth.'}
+    <Modal open={open} onClose={onClose} title={user ? 'Edit user' : 'Add user'} description={user ? (remoteStaff ? 'Name, email and role are managed in Supabase Auth for staff accounts. You can update department and status here.' : user.email) : 'Add a guest profile here. Staff sign-in accounts must be provisioned through Supabase Auth.'}
       footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button type="submit" form="user-form">{user ? 'Save changes' : 'Create user'}</Button></>}>
       <form id="user-form" onSubmit={handleSubmit(submit)} noValidate className="grid gap-4 sm:grid-cols-2">
-        <Field label="Full name" htmlFor="u-name" error={errors.name?.message} required className="sm:col-span-2"><Input id="u-name" {...register('name')} invalid={!!errors.name} /></Field>
-        <Field label="Email" htmlFor="u-email" error={errors.email?.message} required className="sm:col-span-2"><Input id="u-email" type="email" {...register('email')} invalid={!!errors.email} /></Field>
-        <Field label="Role" htmlFor="u-role" error={errors.role?.message}><Select id="u-role" {...register('role')}>{user ? <option value={user.role}>{ROLE_LABEL[user.role]}</option> : <option value="participant">Participant</option>}</Select></Field>
+        <Field label="Full name" htmlFor="u-name" error={errors.name?.message} required className="sm:col-span-2"><Input id="u-name" {...register('name')} invalid={!!errors.name} disabled={remoteStaff} /></Field>
+        <Field label="Email" htmlFor="u-email" error={errors.email?.message} required className="sm:col-span-2"><Input id="u-email" type="email" {...register('email')} invalid={!!errors.email} disabled={remoteStaff} /></Field>
+        <Field label="Role" htmlFor="u-role" error={errors.role?.message}><Select id="u-role" {...register('role')} disabled={!!user}>{user ? <option value={user.role}>{ROLE_LABEL[user.role]}</option> : <option value="participant">Participant</option>}</Select></Field>
         <Field label="Status" htmlFor="u-status"><Select id="u-status" {...register('status')}><option value="active">Active</option><option value="suspended">Suspended</option></Select></Field>
         <Field label="College / Office" htmlFor="u-dept" error={errors.department?.message} required><Input id="u-dept" {...register('department')} invalid={!!errors.department} /></Field>
-        <Field label="Student ID" htmlFor="u-sid" hint="Participants only"><Input id="u-sid" {...register('studentId')} placeholder="22-10234" /></Field>
+        <Field label="Student ID" htmlFor="u-sid" hint={remoteStaff ? 'Managed in Supabase Auth' : 'Participants only'}><Input id="u-sid" {...register('studentId')} placeholder="22-10234" disabled={remoteStaff} /></Field>
       </form>
     </Modal>
   );

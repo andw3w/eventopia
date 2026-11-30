@@ -12,7 +12,7 @@ import { LogoMark } from '@/components/brand/Logo';
 import { isUpcoming, sortByDate } from '@/lib/selectors';
 import { cn, fmtDate, fmtTime, relTime, timeToMin, todayYMD } from '@/lib/utils';
 import { toast } from '@/store/toast';
-import { NOTIFY_META } from '@/lib/notifyMeta';
+import { NOTIFY_META, metaOf } from '@/lib/notifyMeta';
 import { SwitchPill } from '@/components/motion/SwitchPill';
 
 const TEMPLATES: { title: string; message: string; type: NotificationType }[] = [
@@ -114,7 +114,7 @@ export default function MobileCompanion({ role }: { role: Role }) {
                   {tab === 'alerts' && (
                     <motion.ul key="alerts" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} transition={{ duration: 0.22 }} className="space-y-2">
                       <AnimatePresence initial={false}>
-                        {inbox.map((n) => { const meta = NOTIFY_META[n.type]; return (
+                        {inbox.map((n) => { const meta = metaOf(n.type); return (
                           <motion.li key={n.id} layout initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className={cn('flex gap-2.5 rounded-xl border p-3', n.read ? 'border-[#A8A098]/30 bg-white' : 'border-[#CFB68F]/60 bg-[#CFB68F]/10')}>
                             <meta.icon className="mt-0.5 h-4 w-4 shrink-0 text-forest" />
                             <div className="min-w-0"><p className="text-[0.78rem] font-semibold">{n.title}</p><p className="line-clamp-2 text-[0.7rem] text-[#5B5A58]">{n.message}</p><p className="mt-0.5 text-[0.6rem] text-[#5B5A58]/80">{relTime(n.createdAt)}</p></div>

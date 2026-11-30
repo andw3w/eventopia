@@ -13,6 +13,7 @@ import { useUI } from '@/store/ui';
 import { useSeo } from '@/hooks/useSeo';
 import { flatNav, ROLE_SHORT } from './nav';
 import { useAdminWorkspaceData, useStaffEvents, useStaffVenues } from '@/hooks/useStaffData';
+import { clearNotificationCache } from '@/hooks/useNotifications';
 
 /**
  * Keeps rendering the route it was mounted with. Lets the outgoing page fade out
@@ -41,6 +42,8 @@ export function AppShell({ role }: { role: Role }) {
   // Scroll padding for sticky chrome only applies inside the shell (the public site has its own masthead).
   useEffect(() => { const h = document.documentElement; h.classList.add('app-scroll'); return () => h.classList.remove('app-scroll'); }, []);
   useEffect(() => setMobileNavOpen(false), [loc.pathname]);
+  // A new signed-in session must not inherit the previous account's cached alerts.
+  useEffect(() => { clearNotificationCache(); }, []);
   const toTop = () => window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

@@ -8,7 +8,7 @@ import { useCurrentUser } from '@/store/session';
 import { PageHeader, Tabs, EmptyState } from '@/components/ui/Misc';
 import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Field';
-import { NOTIFY_META, resolveLink } from '@/lib/notifyMeta';
+import { NOTIFY_META, metaOf, resolveLink } from '@/lib/notifyMeta';
 import { clearAllWithUndo, markAllReadWithUndo, markAlertsSeen } from '@/lib/alerts';
 import { useNotifications, setNotificationCache } from '@/hooks/useNotifications';
 import { deleteNotificationApi, markReadApi } from '@/lib/notificationApi';
@@ -87,7 +87,7 @@ export default function NotificationsPage({ role }: { role: Role }) {
               <ul className="card divide-y divide-line/70 overflow-hidden">
                 <AnimatePresence initial={false}>
                   {items.map((n) => {
-                    const m = NOTIFY_META[n.type];
+                    const m = metaOf(n.type);
                     const to = resolveLink(n.link, role);
                     return (
                       <motion.li key={n.id} layout exit={{ opacity: 0, height: 0 }} className={cn('flex gap-3 p-4', !n.read && 'bg-lime/[0.07]')}>

@@ -20,6 +20,12 @@ export function getNotificationCache() {
   return cache;
 }
 
+/** Drop cached alerts when the signed-in account changes, so nobody sees another user's notifications. */
+export function clearNotificationCache() {
+  cache = [];
+  listeners.forEach((l) => l());
+}
+
 /** API notifications when available; the localStorage list only until the first answer arrives. */
 export function useNotifications() {
   const local = useData((s) => s.notifications);

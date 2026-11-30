@@ -49,7 +49,8 @@ function AnnouncementList() {
       title: edit.title.trim(),
       body: edit.body.trim(),
       audience: edit.audience ?? 'organizers',
-      status: 'draft',
+      // Editing a scheduled announcement must not silently downgrade it.
+      status: edit.id ? (edit.status ?? 'draft') : 'draft',
     });
     if (!saved) { toast.error('Could not save announcement', 'The database did not confirm the change.'); return; }
     useData.setState((state) => ({ announcements: [saved, ...state.announcements.filter((item) => item.id !== saved.id)] }));
@@ -115,10 +116,12 @@ const fill = (t: string) => t.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k: string) => 
 function Templates() {
   const me = useCurrentUser()!;
   const templates = useData((s) => s.templates);
-  const [selId, setSelId] = useState(templates[0]?.id);
-  const sel = templates.find((t) => t.id === selId);
+  // The API identifies templates by `kind`; seeded ones use `tpl-*` ids. Key the
+  // selection by `kind` so it survives the store being replaced by API rows.
+  const [selId, setSelId] = useState(templates[0]?.kind);
+  const sel = templates.find((t) => t.kind === selId) ?? templates[0];
   const [draft, setDraft] = useState<MessageTemplate | undefined>(sel);
-  useEffect(() => setDraft(sel), [selId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (sel) setDraft(sel); }, [sel]);
   const editable = can(me, 'communicate');
   const dirty = !!draft && !!sel && (draft.subject !== sel.subject || draft.body !== sel.body);
 
@@ -127,17 +130,18 @@ function Templates() {
     if (!draft.subject.trim() || !draft.body.trim()) return toast.error('Subject and body are required');
     const saved = await saveAdminTemplate(draft);
     if (!saved) return toast.error('Could not save template', 'The database did not confirm the change.');
-    useData.setState((state) => ({ templates: state.templates.map((template) => template.id === saved.id ? saved : template) }));
+    useData.setState((state) => ({ templates: state.templates.map((template) => template.kind === saved.kind ? saved : template) }));
+    setSelId(saved.kind);
     setDraft(saved);
     toast.success('Template saved');
   };
   const reset = async () => {
     if (!sel || !(await confirm({ title: `Restore the default “${sel.name}”?`, message: 'Your edits to this template will be lost.', confirmLabel: 'Restore default', tone: 'danger' }))) return;
-    const defaults = DEFAULT_TEMPLATES.find((template) => template.id === sel.id);
+    const defaults = DEFAULT_TEMPLATES.find((template) => template.kind === sel.kind);
     if (!defaults) return toast.error('Default template is unavailable');
     const saved = await saveAdminTemplate({ ...defaults, updatedAt: new Date().toISOString() });
     if (!saved) return toast.error('Could not restore template', 'The database did not confirm the change.');
-    useData.setState((state) => ({ templates: state.templates.map((template) => template.id === saved.id ? saved : template) }));
+    useData.setState((state) => ({ templates: state.templates.map((template) => template.kind === saved.kind ? saved : template) }));
     setDraft(saved);
     toast.success('Default restored');
   };
@@ -147,8 +151,8 @@ function Templates() {
     <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
       <ul className="space-y-1.5" aria-label="Templates">
         {templates.map((t) => (
-          <li key={t.id}><button type="button" onClick={async () => { if (dirty && !(await confirm({ title: 'Discard unsaved changes?', message: 'Your edits to this template haven’t been saved.', confirmLabel: 'Discard', tone: 'danger' }))) return; setSelId(t.id); }} aria-current={t.id === selId}
-            className={`w-full rounded-2xl border p-3 text-left transition ${t.id === selId ? 'border-champagne bg-champagne/10' : 'border-ink/10 bg-surface/80 hover:border-ink/25'}`}>
+          <li key={t.kind}><button type="button" onClick={async () => { if (dirty && !(await confirm({ title: 'Discard unsaved changes?', message: 'Your edits to this template haven’t been saved.', confirmLabel: 'Discard', tone: 'danger' }))) return; setSelId(t.kind); }} aria-current={t.kind === selId}
+            className={`w-full rounded-2xl border p-3 text-left transition ${t.kind === selId ? 'border-champagne bg-champagne/10' : 'border-ink/10 bg-surface/80 hover:border-ink/25'}`}>
             <span className="block text-sm font-bold text-ink">{t.name}</span><span className="text-xs text-muted">edited {relTime(t.updatedAt)}</span>
           </button></li>
         ))}

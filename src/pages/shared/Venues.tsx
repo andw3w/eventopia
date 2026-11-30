@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AlertTriangle, Building2, CalendarPlus, Check, ChevronLeft, ChevronRight, MapPin, Pencil, Plus, Trash2, Users, X, Wrench, Ban } from 'lucide-react';
 import type { Reservation, Role, Venue } from '@/types';
@@ -45,7 +45,8 @@ function VenueArt({ v, className }: { v: Venue; className?: string }) {
 }
 
 export default function Venues({ role }: { role: Role }) {
-  const me = useCurrentUser()!;
+  const me = useCurrentUser();
+  const meId = me?.id ?? '';
   const { venues, reservations } = useStaffVenues();
   const { users, deleteVenue } = useData();
   const isAdmin = role === 'admin';
@@ -58,13 +59,17 @@ export default function Venues({ role }: { role: Role }) {
   const [requesting, setRequesting] = useState<{ venueId?: string; date?: string; attendees?: number; title?: string } | null>(() => (role === 'organizer' && sp.get('reserve') ? { venueId: sp.get('reserve')!, date: sp.get('date') ?? undefined, attendees: Number(sp.get('pax')) || undefined, title: sp.get('title') ?? undefined } : null));
   const [resFilter, setResFilter] = useState<'all' | Reservation['status'] | 'conflict'>('all');
   const [availVenue, setAvailVenue] = useState(venues[0]?.id ?? '');
+  useEffect(() => {
+    if (!availVenue && venues[0]) setAvailVenue(venues[0].id);
+    else if (availVenue && !venues.some((v) => v.id === availVenue)) setAvailVenue(venues[0]?.id ?? '');
+  }, [availVenue, venues]);
 
   const list = useMemo(() => venues.filter((v) => (type === 'all' || v.type === type) && (!q || `${v.name} ${v.building} ${v.facilities.join(' ')}`.toLowerCase().includes(q.toLowerCase()))), [venues, q, type]);
   const resRows = useMemo(() => {
-    const base = isAdmin ? reservations : reservations.filter((r) => r.requestedBy === me.id);
+    const base = isAdmin ? reservations : reservations.filter((r) => r.requestedBy === meId);
     return base.filter((r) => resFilter === 'all' ? true : resFilter === 'conflict' ? conflictsOf(r, reservations).length > 0 && r.status !== 'rejected' && r.status !== 'cancelled' : r.status === resFilter).sort((a, b) => b.date.localeCompare(a.date));
-  }, [reservations, isAdmin, me.id, resFilter]);
-  const pendingCount = (isAdmin ? reservations : reservations.filter((r) => r.requestedBy === me.id)).filter((r) => r.status === 'pending').length;
+  }, [reservations, isAdmin, meId, resFilter]);
+  const pendingCount = (isAdmin ? reservations : reservations.filter((r) => r.requestedBy === meId)).filter((r) => r.status === 'pending').length;
 
   const decide = async (r: Reservation, status: Reservation['status']) => {
     try {
@@ -82,7 +87,7 @@ export default function Venues({ role }: { role: Role }) {
     if (!(await confirm({ title: `Delete ${v.name}?`, message: 'Its reservations will be removed. Events that use it keep their reference but show no venue.', confirmLabel: 'Delete venue', tone: 'danger' }))) return;
     try {
       await backendRequest(`/api/venues/${encodeURIComponent(v.id)}`, z.object({ deleted: z.boolean() }), { method: 'DELETE' });
-      deleteVenue(v.id, me.id);
+      deleteVenue(v.id, meId);
       setViewing(null);
       toast.success('Venue deleted');
     } catch (error) {
@@ -263,7 +268,8 @@ function Availability({ venueId, onVenue, onRequest }: { venueId: string; onVenu
 }
 
 function VenueForm({ open, venue, onClose }: { open: boolean; venue: Venue | null; onClose: () => void }) {
-  const me = useCurrentUser()!;
+  const me = useCurrentUser();
+  const meId = me?.id ?? '';
   const saveVenue = useData((s) => s.saveVenue);
   const blank = { name: '', building: '', location: '', type: 'Hall' as Venue['type'], capacity: 50, facilities: '', description: '', hourlyRate: 500, status: 'available' as Venue['status'] };
   const [f, setF] = useState(blank);
@@ -286,14 +292,14 @@ function VenueForm({ open, venue, onClose }: { open: boolean; venue: Venue | nul
     const draft: Venue = { ...(venue ?? { hue: Math.floor(Math.random() * 360) } as Venue), ...f, id: venue?.id ?? '', capacity: Number(f.capacity), hourlyRate: Number(f.hourlyRate), facilities: f.facilities.split(',').map((x) => x.trim()).filter(Boolean) };
     setBusy(true);
     try {
-      if (!me.authUserId) throw new Error('Your organizer profile is not linked to the database. Sign in again before saving.');
+      if (!me?.authUserId) throw new Error('Your organizer profile is not linked to the database. Sign in again before saving.');
       let id = draft.id || undefined;
       const remote = await backendRequest('/api/venues' + (id ? `/${id}` : ''), z.object({ id: z.string().uuid() }), {
         method: id ? 'PATCH' : 'POST',
         body: JSON.stringify(toBackendVenue(draft)),
       });
       id = remote.id;
-      saveVenue({ ...draft, id }, me.id);
+      saveVenue({ ...draft, id }, meId);
       toast.success(venue ? 'Venue updated' : 'Venue added', f.name);
       setLastId(undefined); onClose();
     } catch (reason) {

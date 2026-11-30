@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import type { Role, User } from '@/types';
 import { backendRequest } from '@/lib/backend';
+import { clearNotificationCache } from '@/hooks/useNotifications';
 import { z } from 'zod';
 
 /**
@@ -124,7 +125,8 @@ export const useSession = create<SessionState>()(
       },
       logout: async () => {
         set({ user: null, userId: null, hydrating: false });
-        await backendRequest('/api/auth/logout', logoutResponseSchema, { method: 'POST' });
+        clearNotificationCache();
+        await backendRequest('/api/auth/logout', logoutResponseSchema, { method: 'POST' }).catch(() => undefined);
       },
     }),
     {

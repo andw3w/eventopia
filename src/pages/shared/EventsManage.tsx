@@ -77,11 +77,12 @@ export default function EventsManage({ role }: { role: Role }) {
 
   const actions = (e: CampusEvent) => {
     const own = e.organizerId === me.id;
+    const canManage = own || role === 'admin';
     return (
       <Menu label={`Actions for ${e.title}`} trigger={({ toggle, ref }) => <Button ref={ref} variant="ghost" size="icon-sm" onClick={toggle} aria-label={`Actions for ${e.title}`}><MoreHorizontal className="h-4 w-4" /></Button>}
         items={[
-          { label: own ? 'Manage event' : 'View details', icon: Eye, onSelect: () => navigate(`${base}/events/${e.id}`) },
-          ...(own ? [
+          { label: canManage ? 'Manage event' : 'View details', icon: Eye, onSelect: () => navigate(`${base}/events/${e.id}`) },
+          ...(canManage ? [
             { label: 'Edit', icon: Pencil, onSelect: () => navigate(`${base}/events/${e.id}/edit`) },
             { label: e.status === 'published' ? 'Unpublish' : 'Publish', icon: e.status === 'published' ? EyeOff : Eye, onSelect: () => { void toggleRemote(e); }, disabled: e.status === 'cancelled' },
             { label: 'Delete', icon: Trash2, danger: true, onSelect: () => remove(e) },
@@ -95,7 +96,7 @@ export default function EventsManage({ role }: { role: Role }) {
       <PageHeader
         eyebrow={role === 'admin' ? 'Event management' : 'Organizer workspace'}
         title={role === 'admin' ? 'All events' : 'My events'}
-        description={role === 'admin' ? 'Every event across the platform. You can edit, publish or delete the ones you created.' : 'Plan, publish and manage your events. Switch to “All events” to see what else is happening.'}
+        description={role === 'admin' ? 'Every event across the platform. You can review, edit, publish or delete events.' : 'Plan, publish and manage your events. Switch to “All events” to see what else is happening.'}
         actions={<>
           <Button variant="secondary" icon={<Download className="h-4 w-4" />} onClick={() => downloadText('eventopia-events.csv', toCSV(rows.map((e) => { const s = eventStats({ registrations }, e); return { title: e.title, category: e.category, date: e.date, time: `${e.startTime}-${e.endTime}`, venue: venues.find((v) => v.id === e.venueId)?.name, organizer: e.organizerName, status: eventPhase(e), registrations: s.total, approved: s.approved, attended: s.attended, capacity: e.maxParticipants }; })))}>Export</Button>
           <ButtonLink to={`${base}/events/new`} icon={<Plus className="h-4 w-4" />}>Create event</ButtonLink>

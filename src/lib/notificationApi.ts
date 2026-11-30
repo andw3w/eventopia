@@ -36,8 +36,18 @@ function unavailable(error: unknown): null {
 
 export async function loadNotifications(): Promise<AppNotification[] | null> {
   try {
-    const data = await backendRequest('/api/notifications?limit=200', listSchema);
-    return data.items.map(toNotification);
+    const pageSize = 200;
+    let offset = 0;
+    let total = Infinity;
+    const items: AppNotification[] = [];
+    while (offset < total) {
+      const data = await backendRequest(`/api/notifications?limit=${pageSize}&offset=${offset}`, listSchema);
+      items.push(...data.items.map(toNotification));
+      total = data.total;
+      offset += data.items.length;
+      if (data.items.length === 0) break;
+    }
+    return items;
   } catch (error) {
     return unavailable(error);
   }

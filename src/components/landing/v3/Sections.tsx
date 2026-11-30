@@ -7,7 +7,7 @@ import {
 import { useReducedMotionPref } from '@/animations/MotionProvider';
 import { useData } from '@/store/data';
 import { eventStats } from '@/lib/selectors';
-import { CATEGORY_META } from '@/lib/category';
+import { categoryMeta } from '@/lib/category';
 import { eventPhoto, photoSrc, type PhotoKey } from '@/lib/eventImages';
 import { QR } from '@/components/ui/QR';
 import { CountUp } from '@/components/animated/CountUp';
@@ -177,7 +177,7 @@ export function Categories({ data }: { data: LandingData }) {
           </div>
           <ul className="lg:col-span-7 lg:pt-2">
             {data.formats.map((f, i) => {
-              const Icon = CATEGORY_META[f.category].icon;
+              const Icon = categoryMeta(f.category).icon;
               return (
                 <Rise as="li" key={f.category} i={i} className="border-b border-ink/[0.09] first:border-t">
                   <Link to={`/events?${new URLSearchParams({ format: f.category }).toString()}`} onMouseEnter={() => setCur(f.category)} onFocus={() => setCur(f.category)}

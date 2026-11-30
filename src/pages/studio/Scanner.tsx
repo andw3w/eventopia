@@ -61,6 +61,12 @@ export default function Scanner({ role }: { role: Role }) {
   }, [events]);
   const [sp] = useSearchParams();
   const [eventId, setEventId] = useState(() => (sp.get('event') && ordered.some((e) => e.id === sp.get('event')) ? sp.get('event')! : ordered[0]?.id ?? ''));
+  // Events arrive asynchronously from the API, so the initial value can be empty
+  // (or stale). Keep the selection in sync once they load.
+  useEffect(() => {
+    if (!eventId && ordered[0]) setEventId(ordered[0].id);
+    else if (eventId && !ordered.some((e) => e.id === eventId)) setEventId(ordered[0]?.id ?? '');
+  }, [eventId, ordered]);
   const event = events.find((e) => e.id === eventId);
   const { registrations, users, refresh } = useStaffRegistrations(eventId, []);
   const cameraOk = typeof window !== 'undefined' && window.isSecureContext && !!navigator.mediaDevices?.getUserMedia;

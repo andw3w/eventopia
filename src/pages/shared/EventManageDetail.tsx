@@ -15,7 +15,8 @@ import { TicketModal } from '@/components/event/TicketModal';
 import { Modal } from '@/components/ui/Modal';
 import { Field, Input, Textarea } from '@/components/ui/Field';
 import { budgetSummary, eventPhase, eventStats } from '@/lib/selectors';
-import { CATEGORY_META } from '@/lib/category';
+import { categoryMeta } from '@/lib/category';
+import { deleteEventRemote, publishEvent } from '@/lib/staffApi';
 import { daysUntil, fmtDate, money, timeRange, downloadText, toCSV } from '@/lib/utils';
 import { confirm } from '@/store/confirm';
 import { toast } from '@/store/toast';
@@ -24,7 +25,9 @@ import { useSeo } from '@/hooks/useSeo';
 
 export default function EventManageDetail({ role }: { role: Role }) {
   const { id } = useParams();
-  const me = useCurrentUser()!;
+  const me = useCurrentUser();
+  const meId = me?.id ?? '';
+  const isRemote = !!me?.authUserId;
   const navigate = useNavigate();
   const data = useData();
   const { events, registrations, venues, tasks, expenses, evaluationForms, users, togglePublish, deleteEvent } = data;
@@ -40,7 +43,8 @@ export default function EventManageDetail({ role }: { role: Role }) {
   const regs = useMemo(() => registrations.filter((r) => r.eventId === id), [registrations, id]);
   if (!event) return <div className="card"><EmptyState icon={CalendarX2} title="Event not found" message="It may have been deleted." action={<ButtonLink to={`${base}/events`}>Back to events</ButtonLink>} /></div>;
 
-  const own = event.organizerId === me.id;
+  const own = event.organizerId === meId;
+  const canManage = own || role === 'admin';
   const venue = venues.find((v) => v.id === event.venueId);
   const st = eventStats({ registrations }, event);
   const bs = budgetSummary({ expenses }, event);
@@ -49,14 +53,27 @@ export default function EventManageDetail({ role }: { role: Role }) {
   const phase = eventPhase(event);
   const form = evaluationForms.find((f) => f.eventId === event.id);
   const d = daysUntil(event.date);
-  const meta = CATEGORY_META[event.category];
+  const meta = categoryMeta(event.category);
   const filtered = regFilter === 'all' ? regs : regs.filter((r) => r.status === regFilter);
 
   const remove = async () => {
     if (!(await confirm({ title: `Delete “${event.title}”?`, message: 'This also removes its registrations, expenses and tasks. Participants are notified.', confirmLabel: 'Delete event', tone: 'danger' }))) return;
-    deleteEvent(event.id, me.id);
+    if (isRemote) {
+      const deleted = await deleteEventRemote(event.id);
+      if (deleted !== true) return toast.error('Could not delete event', 'The database did not confirm the deletion.');
+    }
+    deleteEvent(event.id, meId);
     toast.success('Event deleted');
     navigate(`${base}/events`);
+  };
+
+  const toggle = async () => {
+    if (isRemote) {
+      const updated = await publishEvent(event.id);
+      if (!updated) return toast.error('Could not update event', 'The database did not confirm the status change.');
+      data.updateEvent(event.id, { status: updated.status }, meId);
+    } else togglePublish(event.id, meId);
+    toast.success(event.status === 'published' ? 'Unpublished' : 'Published');
   };
 
   return (
@@ -85,16 +102,17 @@ export default function EventManageDetail({ role }: { role: Role }) {
             ))}
           </div>
           <div className="mt-auto flex flex-wrap gap-2 pt-5">
-            {own ? (
+            {canManage ? (
               <>
                 <ButtonLink to={`${base}/events/${event.id}/edit`} icon={<Pencil className="h-4 w-4" />}>Edit</ButtonLink>
-                <Button variant="secondary" icon={event.status === 'published' ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />} disabled={event.status === 'cancelled'} onClick={() => { togglePublish(event.id, me.id); toast.success(event.status === 'published' ? 'Unpublished' : 'Published'); }}>{event.status === 'published' ? 'Unpublish' : 'Publish'}</Button>
-                {role === 'organizer' && <ButtonLink to={`/organizer/scanner?event=${event.id}`} variant="lime" icon={<ScanLine className="h-4 w-4" />}>Open scanner</ButtonLink>}
+                <Button variant="secondary" icon={event.status === 'published' ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />} disabled={event.status === 'cancelled'} onClick={() => void toggle()}>{event.status === 'published' ? 'Unpublish' : 'Publish'}</Button>
+                {(role === 'organizer' || role === 'admin') && <ButtonLink to={`/${role}/scanner?event=${event.id}`} variant="lime" icon={<ScanLine className="h-4 w-4" />}>Open scanner</ButtonLink>}
                 <Button variant="ghost" icon={<Megaphone className="h-4 w-4" />} onClick={() => setAnnounce(true)}>Announce</Button>
+                {!own && role === 'admin' && <Button variant="secondary" icon={<Mail className="h-4 w-4" />} onClick={() => { data.notify(event.organizerId, 'announcement', `Message from ${me?.name ?? 'Eventopia admin'}`, `Regarding “${event.title}”.`); toast.success('Organizer notified', 'Simulated in-app message'); }}>Contact organizer</Button>}
                 <Button variant="ghost" className="text-danger" icon={<Trash2 className="h-4 w-4" />} onClick={remove}>Delete</Button>
               </>
             ) : (
-              <Button variant="secondary" icon={<Mail className="h-4 w-4" />} onClick={() => { data.notify(event.organizerId, 'announcement', `Message from ${me.name}`, `Regarding “${event.title}”.`); toast.success('Organizer notified', 'Simulated in-app message'); }}>Contact organizer</Button>
+              <Button variant="secondary" icon={<Mail className="h-4 w-4" />} onClick={() => { data.notify(event.organizerId, 'announcement', `Message from ${me?.name ?? 'Eventopia admin'}`, `Regarding “${event.title}”.`); toast.success('Organizer notified', 'Simulated in-app message'); }}>Contact organizer</Button>
             )}
           </div>
         </div>
@@ -170,7 +188,7 @@ export default function EventManageDetail({ role }: { role: Role }) {
 
 function AnnounceModal({ open, onClose, eventId }: { open: boolean; onClose: () => void; eventId: string }) {
   const { registrations, events, notify, log } = useData();
-  const me = useCurrentUser()!;
+  const me = useCurrentUser();
   const event = events.find((e) => e.id === eventId);
   const [title, setTitle] = useState('');
   const [msg, setMsg] = useState('');
@@ -178,7 +196,7 @@ function AnnounceModal({ open, onClose, eventId }: { open: boolean; onClose: () 
   const send = () => {
     if (!title.trim() || !msg.trim()) return toast.error('Add a title and message');
     recipients.forEach((r) => notify(r.userId, 'announcement', title.trim(), msg.trim(), '/guest/access'));
-    log(me.id, 'event', `sent an announcement for ${event?.title}`);
+    log(me?.id ?? '', 'event', `sent an announcement for ${event?.title}`);
     toast.success(`Announcement sent to ${recipients.length} participant(s)`, 'Delivered as in-app notifications (simulated).');
     setTitle(''); setMsg(''); onClose();
   };

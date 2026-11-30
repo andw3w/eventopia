@@ -17,7 +17,7 @@ import { createWorkflowActions, isConfirmed, type WorkflowActions } from './work
 import { renderTemplate } from '@/lib/mail';
 import { referenceCode } from '@/lib/crypto';
 import { isEligibleForCertificate } from '@/lib/selectors';
-import { normalizeEventCategory } from '@/lib/eventCategories';
+import { parseEventCategory } from '@/lib/eventCategories';
 import { parseTicketPayload } from '@/components/ui/QR';
 
 export type ScanResult =
@@ -618,10 +618,12 @@ export const useData = create<DataState>()(
         return {
           ...current,
           ...persisted,
-          events: persisted.events.map((event) => ({ ...event, category: normalizeEventCategory(event.category) })),
+          // A stale/unknown category must never crash store creation (that would
+          // white-screen every page). Fall back to the first valid category.
+          events: persisted.events.map((event) => ({ ...event, category: parseEventCategory(event.category) || 'Conferences & Conventions' })),
           platform: persisted.platform.map((settings) => ({
             ...settings,
-            disabledCategories: (settings.disabledCategories ?? []).map(normalizeEventCategory),
+            disabledCategories: (settings.disabledCategories ?? []).map((category) => parseEventCategory(category) || 'Conferences & Conventions'),
           })),
           users: persisted.users.map(withoutLegacyCredentials),
         };

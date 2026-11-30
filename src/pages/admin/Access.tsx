@@ -13,7 +13,7 @@ const LEVELS: AdminLevel[] = ['owner', 'moderator', 'analyst'];
 
 /** Access levels: who can do what in the admin console. Owners change levels; there must always be one owner. */
 export default function Access() {
-  const me = useCurrentUser()!;
+  const me = useCurrentUser();
   const users = useData((s) => s.users);
   const admins = users.filter((u) => u.role === 'admin');
   const editable = can(me, 'access');
@@ -22,18 +22,18 @@ export default function Access() {
   const change = async (id: string, name: string, from: AdminLevel, to: AdminLevel) => {
     if (from === to) return;
     if (from === 'owner' && owners <= 1) return toast.error('There must be at least one owner', 'Promote someone else to owner first.');
-    if (id === me.id && !(await confirm({ title: 'Change your own access level?', message: `You’ll become ${ADMIN_LEVEL_LABEL[to]} and may lose access to this page.`, confirmLabel: 'Change my level', tone: 'danger' }))) return;
+    if (id === me?.id && !(await confirm({ title: 'Change your own access level?', message: `You’ll become ${ADMIN_LEVEL_LABEL[to]} and may lose access to this page.`, confirmLabel: 'Change my level', tone: 'danger' }))) return;
     const updated = await setAdminLevel(id, to);
     if (!updated) return toast.error('Could not update access level', 'The database did not confirm the change.');
     useData.setState((state) => ({ users: state.users.map((user) => user.id === id ? { ...user, ...updated } : user) }));
-    if (id === me.id) useSession.setState((state) => ({ user: state.user ? { ...state.user, adminLevel: to } : null }));
+    if (id === me?.id) useSession.setState((state) => ({ user: state.user ? { ...state.user, adminLevel: to } : null }));
     toast.success(`${name} is now ${ADMIN_LEVEL_LABEL[to]}`);
   };
 
   return (
     <div className="mx-auto max-w-[1000px]">
       <PageHeader eyebrow="System" title="Access levels" description="There is no public admin sign-up. Admin accounts are created by the platform owner; levels decide what each admin can change." />
-      <ReadOnlyNote me={me} need="access" />
+      {me && <ReadOnlyNote me={me} need="access" />}
       <div className="space-y-4">
         <Panel aria-labelledby="adm-h">
           <PanelTitle id="adm-h" sub={`${admins.length} admin account${admins.length === 1 ? '' : 's'}`}>Admins</PanelTitle>
@@ -43,7 +43,7 @@ export default function Access() {
               return (
                 <li key={u.id} className="flex flex-wrap items-center gap-3 py-3">
                   <Avatar name={u.name} src={u.avatar} size={38} />
-                  <div className="min-w-0 flex-1"><p className="font-bold text-ink">{u.name}{u.id === me.id && <span className="ml-2 text-xs font-semibold text-muted">(you)</span>}</p><p className="text-xs text-muted">{u.email} · active {relTime(u.lastActiveAt)}</p></div>
+                  <div className="min-w-0 flex-1"><p className="font-bold text-ink">{u.name}{u.id === me?.id && <span className="ml-2 text-xs font-semibold text-muted">(you)</span>}</p><p className="text-xs text-muted">{u.email} · active {relTime(u.lastActiveAt)}</p></div>
                   {editable ? (
                     <label><span className="sr-only">Access level for {u.name}</span>
                       <select className="input h-10 w-auto font-semibold" value={l} onChange={(e) => change(u.id, u.name, l, e.target.value as AdminLevel)}>{LEVELS.map((x) => <option key={x} value={x}>{ADMIN_LEVEL_LABEL[x]}</option>)}</select>

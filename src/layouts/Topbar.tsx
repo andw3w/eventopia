@@ -13,7 +13,7 @@ import { useData } from '@/store/data';
 import { useUI } from '@/store/ui';
 import { useIsDark } from '@/components/ui/Charts';
 import { cn, relTime } from '@/lib/utils';
-import { NOTIFY_META, resolveLink } from '@/lib/notifyMeta';
+import { metaOf, resolveLink } from '@/lib/notifyMeta';
 import { clearAllWithUndo, markAllReadWithUndo, markAlertsSeen } from '@/lib/alerts';
 import { useNotifications, setNotificationCache } from '@/hooks/useNotifications';
 import { markReadApi } from '@/lib/notificationApi';
@@ -190,7 +190,7 @@ function NotificationBell({ base, role }: { base: string; role: Role }) {
           {list.length ? (
             <motion.ul key={tab} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: 18, transition: { duration: 0.2, ease: [0.4, 0, 1, 1] } }} transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }} className="space-y-2" data-testid="notif-list">
               {list.map((n) => {
-                const m = NOTIFY_META[n.type];
+                const m = metaOf(n.type);
                 return (
                   <li key={n.id}>
                     <button onClick={() => { readOne(n.id); setOpen(false); const to = resolveLink(n.link, role); if (to) navigate(to); }}

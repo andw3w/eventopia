@@ -207,7 +207,7 @@ export async function loadAdminUsers(): Promise<User[] | null> {
 
 export async function updateAdminUser(
   id: string,
-  patch: { status?: User['status']; suspended_reason?: string | null; review?: User['review']; admin_level?: AdminLevel | null },
+  patch: { status?: User['status']; suspended_reason?: string | null; review?: User['review']; admin_level?: AdminLevel | null; role?: 'admin' | 'organizer'; department?: string; job_title?: string | null },
 ): Promise<User | null> {
   try {
     const row = await backendRequest(`/api/admin/users/${encodeURIComponent(id)}`, userRowSchema, {

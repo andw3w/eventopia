@@ -18,6 +18,10 @@ export const NOTIFY_META: Record<NotificationType, { icon: LucideIcon; label: st
   system: { icon: Settings2, label: 'System', color: 'text-muted bg-surface2' },
 };
 
+const FALLBACK_META = { icon: Bell, label: 'Notification', color: 'text-muted bg-surface2' };
+/** Unknown/legacy notification types must never crash the bell or Alerts page. */
+export const metaOf = (type: string) => NOTIFY_META[type as NotificationType] ?? FALLBACK_META;
+
 /** Map a notification deep-link to a route that exists for the viewer's role. */
 export function resolveLink(link: string | undefined, role: 'admin' | 'organizer' | 'participant'): string | undefined {
   if (!link) return undefined;
@@ -27,8 +31,15 @@ export function resolveLink(link: string | undefined, role: 'admin' | 'organizer
   if (m[1] === role) return link;
   if (role === 'participant') return '/guest/access';
   if (role === 'admin') {
-    const known = ['/venues', '/users', '/reports', '/budget', '/analytics', '/attendees', '/schedule', '/scanner', '/mobile'];
-    return known.includes(rest) ? `/admin${rest}` : rest.startsWith('/events/') ? `/admin${rest}` : '/admin/events';
+    const known = [
+      '/events', '/organizers', '/oversight', '/moderation', '/bookings', '/scanner',
+      '/announcements', '/content', '/analytics', '/reports', '/notifications',
+      '/platform', '/audit', '/access', '/settings', '/venues', '/users', '/profile',
+      '/help', '/tickets', '/budget', '/attendees', '/schedule', '/mobile',
+    ];
+    if (rest === '' || rest === '/') return '/admin';
+    if (known.some((p) => rest === p || rest.startsWith(p + '/'))) return `/admin${rest}`;
+    return '/admin/notifications';
   }
   return rest.startsWith('/events/') ? `/organizer${rest}` : `/organizer${rest || ''}`;
 }

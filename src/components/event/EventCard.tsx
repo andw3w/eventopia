@@ -5,7 +5,7 @@ import type { CampusEvent, Registration, Venue } from '@/types';
 import { useData } from '@/store/data';
 import { eventPhase, eventStats } from '@/lib/selectors';
 import { cn, fmtDate, timeRange } from '@/lib/utils';
-import { CATEGORY_META } from '@/lib/category';
+import { categoryMeta } from '@/lib/category';
 import { EventPoster, DateBlock } from './EventPoster';
 import { StatusBadge } from '@/components/ui/Badge';
 import { ProgressTrail } from './ProgressTrail';
@@ -22,7 +22,7 @@ export function EventCard({ event, to, layout = 'grid', actions, badge, venue: v
   const st = eventStats({ registrations: regs }, event);
   const phase = eventPhase(event);
   const ended = phase === 'completed' || phase === 'cancelled';
-  const meta = CATEGORY_META[event.category];
+  const meta = categoryMeta(event.category);
 
   if (layout === 'list') {
     return (

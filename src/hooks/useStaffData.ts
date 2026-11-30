@@ -217,10 +217,14 @@ export function useAdminWorkspaceData(enabled: boolean) {
       loadAdminAudit(),
     ]).then(([users, reports, announcements, templates, tickets, platform, audit]) => {
       if (!alive) return;
-      setError([users, reports, announcements, templates, tickets, platform, audit].some((value) => value === null));
+      // `platform` is legitimately null when the singleton row is absent — that
+      // is not a load failure. Only real request failures should show the banner.
+      setError([users, reports, announcements, templates, tickets, audit].some((value) => value === null));
       useData.setState((state) => {
         return {
-          ...(users && { users }),
+          // Keep guest profiles merged in by the registrations loader — the
+          // admin users endpoint only returns staff rows.
+          ...(users && { users: [...new Map([...state.users.filter((u) => u.role === 'participant'), ...users].map((u) => [u.id, u] as const)).values()] }),
           ...(reports && { reports }),
           ...(announcements && { announcements }),
           ...(templates && { templates }),

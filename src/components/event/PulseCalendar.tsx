@@ -5,7 +5,7 @@ import { addDays, addMonths, addWeeks, endOfMonth, endOfWeek, format, isSameMont
 import { CalendarDays, ChevronLeft, ChevronRight, MapPin } from 'lucide-react';
 import type { CampusEvent } from '@/types';
 import { useData } from '@/store/data';
-import { CATEGORY_META } from '@/lib/category';
+import { CATEGORY_META, categoryMeta } from '@/lib/category';
 import { cn, fmtDate, timeRange, timeToMin, toYMD, todayYMD, parseYMD } from '@/lib/utils';
 import { Tabs, EmptyState } from '@/components/ui/Misc';
 import { Button } from '@/components/ui/Button';
@@ -116,12 +116,12 @@ function MonthGrid({ cursor, byDay, maxDensity, selected, onSelect, onOpenDay, c
             >
               <span className={cn('flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold tabular', ymd === today ? 'bg-brand text-brand-ink' : 'text-ink/80')}>{format(d, 'd')}</span>
               {compact ? (
-                <span className="mt-auto flex justify-center gap-0.5">{list.slice(0, 3).map((e) => <span key={e.id} className="h-1.5 w-1.5 rounded-full" style={{ background: CATEGORY_META[e.category].dot }} />)}</span>
+                <span className="mt-auto flex justify-center gap-0.5">{list.slice(0, 3).map((e) => <span key={e.id} className="h-1.5 w-1.5 rounded-full" style={{ background: categoryMeta(e.category).dot }} />)}</span>
               ) : (
                 <span className="mt-1 flex flex-col gap-0.5">
                   {list.slice(0, 2).map((e) => (
                     <span key={e.id} className="flex items-center gap-1 truncate rounded-md bg-surface/85 px-1.5 py-0.5 text-[0.68rem] font-medium text-ink shadow-sm">
-                      <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: CATEGORY_META[e.category].dot }} />
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: categoryMeta(e.category).dot }} />
                       <span className="truncate">{e.title}</span>
                     </span>
                   ))}
@@ -162,7 +162,7 @@ function WeekGrid({ cursor, byDay, linkFor }: { cursor: Date; byDay: Map<string,
               {list.map((e, i) => {
                 const top = ((timeToMin(e.startTime) - 360) / 60) * rowH;
                 const height = Math.max(26, ((timeToMin(e.endTime) - timeToMin(e.startTime)) / 60) * rowH - 2);
-                const meta = CATEGORY_META[e.category];
+                const meta = categoryMeta(e.category);
                 return (
                   <Link key={e.id} to={linkFor(e)} className="absolute overflow-hidden rounded-lg border-l-[3px] bg-surface p-1.5 text-[0.7rem] shadow-soft hover:z-10 hover:shadow-lift"
                     style={{ top: Math.max(0, top), height, left: `${4 + i * 8}%`, right: '4%', borderColor: meta.dot }}>
@@ -206,7 +206,7 @@ function DayView({ date, list, linkFor, venues, onPick }: { date: string; list: 
           <ol className="relative space-y-3 border-l-2 border-dashed border-line pl-5">
             {list.map((e) => (
               <li key={e.id} className="relative">
-                <span className="absolute -left-[1.72rem] top-3 h-3.5 w-3.5 rounded-full border-2 border-surface" style={{ background: CATEGORY_META[e.category].dot }} aria-hidden />
+                <span className="absolute -left-[1.72rem] top-3 h-3.5 w-3.5 rounded-full border-2 border-surface" style={{ background: categoryMeta(e.category).dot }} aria-hidden />
                 <p className="text-xs font-bold tabular text-muted">{timeRange(e.startTime, e.endTime)}</p>
                 <EventRow e={e} linkFor={linkFor} venues={venues} />
               </li>
@@ -246,7 +246,7 @@ function EventList({ list, linkFor, venues }: { list: CampusEvent[]; linkFor: (e
 function EventRow({ e, linkFor, venues, showTime }: { e: CampusEvent; linkFor: (e: CampusEvent) => string; venues: { id: string; name: string }[]; showTime?: boolean }) {
   return (
     <Link to={linkFor(e)} className="group flex items-start gap-3 rounded-xl border border-line/80 bg-surface p-3 transition-colors hover:border-gold/40">
-      <span className="mt-1 h-8 w-1 shrink-0 rounded-full" style={{ background: CATEGORY_META[e.category].dot }} aria-hidden />
+      <span className="mt-1 h-8 w-1 shrink-0 rounded-full" style={{ background: categoryMeta(e.category).dot }} aria-hidden />
       <span className="min-w-0 flex-1">
         <span className="line-clamp-1 text-sm font-semibold text-ink group-hover:text-gold-ink">{e.title}</span>
         <span className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-muted">
