@@ -308,9 +308,12 @@ function CameraScanner({ ok, onScan, onFallback }: { ok: boolean; onScan: (text:
       });
       ref.current = q;
       await q.start(
-        { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+        // html5-qrcode accepts only one key here (facingMode or deviceId).
+        // Extra resolution constraints belong in videoConstraints below.
+        { facingMode: 'environment' },
         {
           fps: 20,
+          videoConstraints: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
           qrbox: (width, height) => {
             // A fixed 240px box is larger than many phone viewfinders. Scale it
             // to the actual stream so the encoder always sees a useful region.

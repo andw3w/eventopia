@@ -31,6 +31,7 @@ export function QuickScan({ eventId, onCheckedIn }: { eventId: string; onChecked
   const [last, setLast] = useState<ScanResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [cameraState, setCameraState] = useState<'idle' | 'starting' | 'running' | 'error'>('idle');
+  const [cameraError, setCameraError] = useState('');
   const scannerRef = useRef<{ isScanning?: boolean; stop: () => Promise<void> } | null>(null);
   const lastRef = useRef({ text: '', at: 0 });
 
@@ -56,9 +57,11 @@ export function QuickScan({ eventId, onCheckedIn }: { eventId: string; onChecked
 
   const start = async () => {
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      setCameraError('Camera needs HTTPS or localhost, and browser permission.');
       setCameraState('error');
       return;
     }
+    setCameraError('');
     setCameraState('starting');
     try {
       const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import('html5-qrcode');
@@ -69,9 +72,12 @@ export function QuickScan({ eventId, onCheckedIn }: { eventId: string; onChecked
       });
       scannerRef.current = qr;
       await qr.start(
-        { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+        // html5-qrcode accepts only one key here (facingMode or deviceId).
+        // Extra resolution constraints belong in videoConstraints below.
+        { facingMode: 'environment' },
         {
           fps: 20,
+          videoConstraints: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
           qrbox: (width, height) => {
             const shortest = Math.min(width, height);
             const side = Math.min(shortest, Math.max(160, Math.floor(shortest * 0.8)));
@@ -87,7 +93,8 @@ export function QuickScan({ eventId, onCheckedIn }: { eventId: string; onChecked
         () => { /* no code in frame */ },
       );
       setCameraState('running');
-    } catch {
+    } catch (e) {
+      setCameraError(e instanceof Error ? e.message : String(e));
       setCameraState('error');
       scannerRef.current = null;
     }
@@ -111,7 +118,7 @@ export function QuickScan({ eventId, onCheckedIn }: { eventId: string; onChecked
           <div id="quick-qr" className="h-full w-full" />
           {cameraState !== 'running' && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center text-ivory">
-              {cameraState === 'error' ? <><CameraOff className="h-6 w-6" /><p className="text-xs">Camera unavailable — use the code tab or the full scanner.</p></> : <p className="text-xs text-ivory/80">Point the camera at a guest’s pass QR.</p>}
+              {cameraState === 'error' ? <><CameraOff className="h-6 w-6" /><p className="text-xs">Couldn’t start the camera</p><p className="max-w-sm text-[0.7rem] text-ivory/70">{cameraError || 'Permission denied or no camera found.'}</p><p className="text-[0.7rem] text-ivory/60">Use the code tab or the full scanner instead.</p></> : <p className="text-xs text-ivory/80">Point the camera at a guest’s pass QR.</p>}
             </div>
           )}
         </div>
