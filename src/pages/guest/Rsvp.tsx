@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CalendarDays, Check, Clock, Crown, Hourglass, KeyRound, MapPin, ShieldAlert, Ticket, X } from 'lucide-react';
@@ -25,7 +25,6 @@ const remoteRsvpSchema = z.object({
     id: z.string().uuid(),
     name: z.string(),
     email: z.string().email(),
-    password_temporary: z.boolean().optional(),
   }),
   event: z.object({
     id: z.string().uuid(),
@@ -197,7 +196,6 @@ export default function Rsvp() {
     backendRequest(`/api/rsvp/${encodeURIComponent(token)}`, remoteRsvpSchema)
       .then((data) => {
         if (!active) return;
-        setPasswordTemporary(!!data.guest.password_temporary);
         setRemoteResult(mapRemoteRsvp(data));
       })
       .catch((error: unknown) => {
@@ -235,10 +233,6 @@ export default function Rsvp() {
     : localView;
   const [busy, setBusy] = useState<'accepted' | 'declined' | null>(null);
   const [celebrate, setCelebrate] = useState(false);
-  const [passwordTemporary, setPasswordTemporary] = useState(false);
-  const [newPassword, setNewPassword] = useState('');
-  const [passwordBusy, setPasswordBusy] = useState(false);
-  const [passwordError, setPasswordError] = useState<string | null>(null);
   const reduced = useReducedMotionPref();
   useSeo({ title: view.ok ? `Your invitation — ${view.event.title}` : 'Your invitation', index: false });
 
@@ -276,7 +270,6 @@ export default function Rsvp() {
           method: 'POST',
           body: JSON.stringify({ response }),
         });
-        setPasswordTemporary(!!updated.guest.password_temporary);
         setRemoteResult(mapRemoteRsvp(updated));
       } catch (error) {
         setBusy(null);
@@ -293,30 +286,6 @@ export default function Rsvp() {
     if (!res.ok) { toast.error('We couldn’t record your reply', res.error === 'expired' ? 'This invitation has expired.' : 'Please refresh and try again.'); return; }
     if (response === 'accepted') { setCelebrate(true); toast.success('You’re confirmed', 'Your pass and event details are ready.'); }
     else toast.info('Thanks for letting us know', 'Your reply was sent to the organizer.');
-  };
-
-  const savePassword = async (event: FormEvent) => {
-    event.preventDefault();
-    setPasswordError(null);
-    if (newPassword.length < 8 || !/\d/.test(newPassword)) {
-      setPasswordError('Use at least 8 characters, including one number.');
-      return;
-    }
-    setPasswordBusy(true);
-    try {
-      await backendRequest(
-        `/api/rsvp/${encodeURIComponent(token)}/password`,
-        z.object({ updated: z.boolean() }),
-        { method: 'POST', body: JSON.stringify({ new_password: newPassword }) },
-      );
-      setPasswordTemporary(false);
-      setNewPassword('');
-      toast.success('Password updated', 'Your temporary password has been replaced.');
-    } catch (error) {
-      setPasswordError(error instanceof Error ? error.message : 'Could not update your password.');
-    } finally {
-      setPasswordBusy(false);
-    }
   };
 
   return (
@@ -362,7 +331,7 @@ export default function Rsvp() {
                 {isBackendRsvp && r.ticketCode && (
                   <div className="mt-5 flex flex-col items-center gap-2">
                     <div className="rounded-2xl border border-ink/10 bg-surface p-3">
-                      <QR value={passUrl(r.id, r.ticketCode, token, 'supabase')} size={168} label="Your QR pass" />
+                      <QR value={passUrl(r.id, r.ticketCode, token, 'supabase')} size={168} level="L" label="Your QR pass" />
                     </div>
                     <p className="text-xs text-muted">Show this QR code at the door.</p>
                   </div>
@@ -386,27 +355,6 @@ export default function Rsvp() {
           </AnimatePresence>
         </div>
       </motion.article>
-      {isBackendRsvp && passwordTemporary && (
-        <section className="glass mt-5 rounded-[24px] p-6" aria-labelledby="guest-password-title">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-champagne/15 text-gold-ink dark:text-champagne"><KeyRound className="h-5 w-5" aria-hidden /></span>
-            <div className="min-w-0 flex-1">
-              <h2 id="guest-password-title" className="font-display text-lg font-semibold text-ink">Replace your temporary password</h2>
-              <p className="mt-1 text-sm text-muted">Your invitation email contains a temporary Eventopia password. Choose your own below so it cannot be reused from that email.</p>
-              <form className="mt-4 flex flex-col gap-3 sm:flex-row" onSubmit={savePassword}>
-                <label className="sr-only" htmlFor="guest-new-password">New password</label>
-                <input id="guest-new-password" className="input sm:flex-1" type="password" autoComplete="new-password" minLength={8} required
-                  value={newPassword} onChange={(e) => { setNewPassword(e.target.value); setPasswordError(null); }}
-                  placeholder="At least 8 characters and a number" />
-                <button type="submit" className="pill-champagne whitespace-nowrap !h-11" disabled={passwordBusy} aria-busy={passwordBusy}>
-                  {passwordBusy ? 'Saving…' : 'Save new password'}
-                </button>
-              </form>
-              {passwordError && <p className="mt-2 text-sm font-semibold text-danger" role="alert">{passwordError}</p>}
-            </div>
-          </div>
-        </section>
-      )}
       <p className="mt-6 text-center text-sm text-muted">
         Reference <span className="font-mono font-semibold text-ink">{r.reference}</span> · Questions? Contact {e.organizerName} at <a className="font-semibold text-ink underline decoration-champagne/50 underline-offset-4" href={`mailto:${e.organizerContact}`}>{e.organizerContact}</a>
       </p>

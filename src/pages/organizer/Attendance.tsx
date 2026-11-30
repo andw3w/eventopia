@@ -17,7 +17,7 @@ import { RegistrationTable } from '@/components/event/RegistrationTable';
 import { eventStats } from '@/lib/selectors';
 import { downloadText, pct, toCSV } from '@/lib/utils';
 import { QuickScan } from '@/components/event/QuickScan';
-import { checkIn as apiCheckIn, undoCheckIn as apiUndoCheckIn } from '@/lib/staffApi';
+import { undoCheckIn as apiUndoCheckIn } from '@/lib/staffApi';
 import { useCurrentUser } from '@/store/session';
 import { toast } from '@/store/toast';
 import { Stagger } from '@/components/animated/Stagger';
@@ -29,7 +29,6 @@ export default function Attendance() {
   const { sessions } = useStaffSessions(eventId);
   const { venues, adjustSessionCount } = useData();
   const me = useCurrentUser()!;
-  const localCheckIn = useData((s) => s.checkIn);
   const localUndoCheckIn = useData((s) => s.undoCheckIn);
   const [view, setView] = useState<'present' | 'absent' | 'all'>('all');
   const event = mine.find((e) => e.id === eventId);
@@ -50,14 +49,6 @@ export default function Attendance() {
   const last15 = present.filter((r) => nowMs - +new Date(r.checkedInAt!) <= 15 * 60000).length;
   const methods = ['camera', 'simulated', 'code', 'manual'].map((m) => ({ m, n: present.filter((r) => (r.checkInMethod ?? 'manual') === m).length }));
 
-  const markPresent = async (r: Registration) => {
-    const result = await apiCheckIn(r.id, 'manual');
-    if (!result) localCheckIn(r.id, 'manual', me.id);
-    else if (result.status === 'duplicate') { toast.warning('Already checked in'); return; }
-    else if (result.status !== 'success') { toast.error('Cannot check in', 'Only approved, confirmed guests can be admitted.'); return; }
-    refresh();
-    toast.success('Attendance recorded', users.find((u) => u.id === r.userId)?.name);
-  };
   const undoPresent = async (r: Registration) => {
     const done = await apiUndoCheckIn(r.id);
     if (done === null) localUndoCheckIn(r.id, me.id);
@@ -70,15 +61,15 @@ export default function Attendance() {
 
   return (
     <div className="space-y-5">
-      <PageHeader eyebrow="Participants" title="Attendance" description="Live check-in tracking. Mark attendance manually here or use the QR scanner."
+      <PageHeader eyebrow="Participants" title="Attendance" description="Attendance is recorded automatically when a guest’s QR pass is scanned. Review who attended and who hasn’t yet."
         actions={<><Button variant="secondary" icon={<Download className="h-4 w-4" />} onClick={() => { downloadText(`attendance-${event.id}.csv`, toCSV(approved.map((r) => { const u = users.find((x) => x.id === r.userId); return { name: u?.name, email: u?.email, company: u?.department, ticket: r.ticketCode, present: r.checkedInAt ? 'yes' : 'no', checkedInAt: r.checkedInAt ?? '', method: r.checkInMethod ?? '' }; }))); toast.success('Attendance exported'); }}>Export</Button><ButtonLink to={`/organizer/scanner?event=${event.id}`} icon={<ScanLine className="h-4 w-4" />}>Open scanner</ButtonLink></>} />
       <EventPicker events={mine} value={eventId} onChange={setEventId} />
       <QuickScan eventId={event.id} onCheckedIn={refresh} />
       <Stagger className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <InsightTile accent label="Present" value={present.length} icon={UserCheck} context={`of ${approved.length} approved`} />
-        <InsightTile label="Not yet / absent" value={approved.length - present.length} icon={UserX} />
+        <InsightTile label="Not checked in" value={approved.length - present.length} icon={UserX} />
         <InsightTile label="Registered" value={s.total} icon={Users} context={`${s.pending} pending`} />
-        <InsightTile label="Last check-in" value={present.length ? new Date(Math.max(...present.map((r) => +new Date(r.checkedInAt!)))).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '—'} icon={Clock} />
+        <InsightTile label="Latest attendance" value={present.length ? new Date(Math.max(...present.map((r) => +new Date(r.checkedInAt!)))).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '—'} icon={Clock} />
       </Stagger>
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="flex flex-col items-center justify-center gap-3 p-6">
@@ -130,7 +121,7 @@ export default function Attendance() {
         </Card>
       </div>
       <Tabs value={view} onChange={setView} layoutId="att-view" items={[{ value: 'all', label: 'All approved', count: approved.length }, { value: 'present', label: 'Present', count: present.length }, { value: 'absent', label: 'Not checked in', count: approved.length - present.length }]} />
-      <RegistrationTable regs={rows} canManage onCheckIn={markPresent} onUndo={undoPresent} />
+      <RegistrationTable regs={rows} canManage onUndo={undoPresent} />
     </div>
   );
 }

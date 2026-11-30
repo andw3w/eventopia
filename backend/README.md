@@ -34,7 +34,7 @@ backend/
 
 1. Create a project at [supabase.com](https://supabase.com).
 2. Apply the migrations **in filename order**. Either:
-   - **SQL editor:** paste each file from `supabase/migrations/` and run it (00 → 28), or
+   - **SQL editor:** paste each file from `supabase/migrations/` and run it (00 → 29), or
    - **CLI:** `supabase link --project-ref <ref>` then `supabase db push`.
 3. Copy **Project Settings → API** values into `.env`:
 
@@ -71,23 +71,17 @@ Passwords are stored and verified by Supabase Auth, not in RSVP tables. Organize
 profile in `public.users` so events can reference their organizer; it does not create an RSVP guest,
 registration, or invitation. RSVP records are created only by the RSVP/application flows.
 
-## 2a. Guest accounts for emailed invitations
+## 2a. Guest invitations
 
-When an organizer invites a guest (directly, by reminder, by re-invite, or with a fresh link), the backend
-creates a Supabase Auth account for that guest and emails its **username (email) and a generated temporary
-password** together with the private RSVP link. The plaintext password is never stored in the database;
-`rsvp_guests` only records `auth_user_id`, `password_temporary` and `credentials_sent_at`.
+Invitation emails carry the private RSVP link only. Guests do not get a Supabase Auth account or a
+password — the 256-bit token in the link is the authorization, and only its hash is stored. The guest
+stays in `rsvp_guests`; `users` remains staff-only (migration 26). Migration 29 drops the old
+`auth_user_id`, `password_temporary` and `credentials_sent_at` columns that supported the removed
+temporary-password flow.
 
-- The guest stays in `rsvp_guests`; `users` remains staff-only (migration 26). Guest credentials are for
-  future guest sign-in and for the password field on the RSVP page — there is no guest login screen yet.
-- Opening the RSVP link shows a **Replace your temporary password** form. It calls `POST /api/rsvp/:token/password`,
-  authorized by the private RSVP token, and clears `password_temporary`. Once cleared, later reminders and
-  fresh links deliberately do **not** include credentials, so they can never reset a password the guest chose.
-- If the email already belongs to a staff account (or another guest account), sending the invitation fails
-  with `409` instead of overwriting that account's password.
-- Set `APP_URL` to the public frontend origin so the RSVP link in the email resolves, and configure Gmail SMTP
-  below. Without Gmail credentials `assertEmailDeliveryConfigured()` rejects the invitation before any
-  account is created.
+Set `APP_URL` to the public frontend origin so the RSVP link in the email resolves, and configure Gmail
+SMTP below. Without Gmail credentials `assertEmailDeliveryConfigured()` rejects the invitation before
+any email is queued.
 
 The backend sends password recovery links to `${APP_URL}/forgot-password`. Add that URL (for local
 development, `http://localhost:5173/forgot-password`) to **Authentication → URL Configuration → Redirect

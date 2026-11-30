@@ -73,8 +73,6 @@ interface MailInput {
   body?: string;
   link?: string;
   invitation?: InvitationEmailData;
-  /** Credentials are added to the delivered text only — never stored in the outbox. */
-  credentials?: { username: string; password: string };
 }
 
 /** Send the email through Gmail SMTP, then store its content in the outbox. */
@@ -97,12 +95,8 @@ export async function queueMail(input: MailInput) {
     ? renderInvitationEmail({
         ...input.invitation,
         messageBody: body ?? '',
-        credentials: input.credentials,
       })
     : null;
-  const deliveredBody = input.credentials
-    ? `${body}\n\nYour Eventopia account\nUsername: ${input.credentials.username}\nTemporary password: ${input.credentials.password}\nOpen your RSVP link to replace this temporary password.\n`
-    : body;
 
   try {
     const transporter = nodemailer.createTransport({
@@ -121,7 +115,7 @@ export async function queueMail(input: MailInput) {
       from: `Eventopia <${user}>`,
       to: input.to,
       subject,
-      text: deliveredBody,
+      text: body,
       ...(invitationEmail ? { html: invitationEmail.html, attachments: invitationEmail.attachments } : {}),
     });
   } catch (error) {

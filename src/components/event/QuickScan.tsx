@@ -48,7 +48,7 @@ export function QuickScan({ eventId, onCheckedIn }: { eventId: string; onChecked
   }, [busy, eventId, localScan, me?.id, onCheckedIn]);
 
   const stop = useCallback(async () => {
-    try { if (scannerRef.current?.isScanning) await scannerRef.current.stop(); } catch { /* ignore */ }
+    try { if (scannerRef.current) await scannerRef.current.stop(); } catch { /* ignore */ }
     scannerRef.current = null;
     setCameraState('idle');
   }, []);
@@ -61,15 +61,31 @@ export function QuickScan({ eventId, onCheckedIn }: { eventId: string; onChecked
     }
     setCameraState('starting');
     try {
-      const { Html5Qrcode } = await import('html5-qrcode');
-      const qr = new Html5Qrcode('quick-qr', { verbose: false } as never);
-      scannerRef.current = qr as never;
-      await qr.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 240, height: 240 } }, (text) => {
-        const now = Date.now();
-        if (text === lastRef.current.text && now - lastRef.current.at < 2500) return;
-        lastRef.current = { text, at: now };
-        void run(text, 'camera');
-      }, () => { /* no code in frame */ });
+      const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import('html5-qrcode');
+      const qr = new Html5Qrcode('quick-qr', {
+        verbose: false,
+        useBarCodeDetectorIfSupported: false,
+        formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+      });
+      scannerRef.current = qr;
+      await qr.start(
+        { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+        {
+          fps: 20,
+          qrbox: (width, height) => {
+            const shortest = Math.min(width, height);
+            const side = Math.min(shortest, Math.max(160, Math.floor(shortest * 0.8)));
+            return { width: side, height: side };
+          },
+        },
+        (text) => {
+          const now = Date.now();
+          if (text === lastRef.current.text && now - lastRef.current.at < 2500) return;
+          lastRef.current = { text, at: now };
+          void run(text, 'camera');
+        },
+        () => { /* no code in frame */ },
+      );
       setCameraState('running');
     } catch {
       setCameraState('error');
@@ -91,10 +107,10 @@ export function QuickScan({ eventId, onCheckedIn }: { eventId: string; onChecked
       </div>
 
       {mode === 'camera' ? (
-        <div className="mt-3 overflow-hidden rounded-xl bg-forest">
-          <div id="quick-qr" className="h-40 w-full [&_video]:h-full [&_video]:w-full [&_video]:object-cover sm:h-52" />
+        <div className="relative mt-3 aspect-video w-full overflow-hidden rounded-xl bg-forest">
+          <div id="quick-qr" className="h-full w-full" />
           {cameraState !== 'running' && (
-            <div className="-mt-40 flex h-40 flex-col items-center justify-center gap-2 px-4 text-center text-ivory sm:-mt-52 sm:h-52">
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center text-ivory">
               {cameraState === 'error' ? <><CameraOff className="h-6 w-6" /><p className="text-xs">Camera unavailable — use the code tab or the full scanner.</p></> : <p className="text-xs text-ivory/80">Point the camera at a guest’s pass QR.</p>}
             </div>
           )}

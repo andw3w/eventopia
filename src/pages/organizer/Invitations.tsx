@@ -119,7 +119,7 @@ export default function Invitations() {
 
   return (
     <div className="mx-auto max-w-[1200px]">
-      <PageHeader eyebrow="Guests" title="Invitations & RSVP" description="Every guest gets a private RSVP link and a temporary Eventopia login by email. Guests confirm or decline from the link and can replace their temporary password there."
+      <PageHeader eyebrow="Guests" title="Invitations & RSVP" description="Every guest gets a private RSVP link by email. Guests confirm or decline from that link — no account or password needed."
         actions={<Button variant="lime" icon={<MailPlus className="h-4 w-4" />} onClick={() => setInviteOpen(true)} disabled={!event}>Invite guests</Button>} />
 
       <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center">
@@ -190,7 +190,7 @@ export default function Invitations() {
           )}
       </div>
       <p className="mt-4 text-xs text-muted">{isRemote
-        ? 'Invitations are delivered by email with a temporary login. Guests respond from their private RSVP link and can set a permanent password there.'
+        ? 'Invitations are delivered by email. Guests respond from their private RSVP link — no login required.'
         : <>Emails are simulated — nothing leaves your browser. Open the <Link to="/inbox" className="font-semibold text-ink underline decoration-champagne/60 underline-offset-4">demo inbox</Link> to see exactly what guests receive and follow their links.</>}</p>
 
       {event && <InviteModal open={inviteOpen} onClose={() => setInviteOpen(false)} eventId={event.id} eventTitle={event.title} isRemote={isRemote} />}
@@ -267,7 +267,7 @@ function InviteModal({ open, onClose, eventId, eventTitle, isRemote }: { open: b
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Invite guests" description={`Each guest receives a private RSVP link for ${eventTitle} and a temporary Eventopia login by email.`} size="lg"
+    <Modal open={open} onClose={onClose} title="Invite guests" description={`Each guest receives a private RSVP link for ${eventTitle} by email.`} size="lg"
       footer={<><Button variant="secondary" onClick={onClose} disabled={submitting}>Cancel</Button><Button variant="lime" icon={<Send className="h-4 w-4" />} onClick={submit} disabled={submitting}>{submitting ? 'Sending…' : `Send ${parsed.length > 1 ? `${parsed.length} invitations` : 'invitation'}`}</Button></>}>
       <div className="mb-4 inline-flex rounded-full border border-ink/[0.12] p-1" role="tablist" aria-label="Entry mode">
         {(['form', 'paste'] as const).map((m) => <button key={m} role="tab" aria-selected={mode === m} type="button" onClick={() => setMode(m)} className={cn('h-8 rounded-full px-4 text-sm font-semibold transition', mode === m ? 'bg-champagne text-forest' : 'text-muted hover:text-ink')}>{m === 'form' ? 'One by one' : 'Paste a list'}</button>)}

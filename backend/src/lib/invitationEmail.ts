@@ -13,7 +13,6 @@ export interface InvitationEmailData {
   kind: InvitationEmailKind;
   direct: boolean;
   messageBody?: string;
-  credentials?: { username: string; password: string };
 }
 
 interface InlineAttachment {
@@ -109,9 +108,6 @@ export function renderInvitationEmail(input: InvitationEmailData): { html: strin
     ? `<p style="margin:8px 0 0;font-family:Georgia,serif;font-size:16px;line-height:24px;font-style:italic;color:#8a6e4b;">${escapeHtml(input.event.tagline)}</p>`
     : '';
   const safeLink = escapeHtml(input.link);
-  const credentialsBlock = input.credentials
-    ? `<tr><td style="padding:20px 22px 0;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e8e1da;border-radius:12px;background:#faf5ee;"><tr><td style="padding:12px 14px;font-family:Arial,sans-serif;"><div style="font-size:10px;font-weight:bold;letter-spacing:1.5px;text-transform:uppercase;color:#8a7762;">Your Eventopia account</div><div style="padding-top:6px;font-size:13px;line-height:21px;color:#262521;">Username: <strong>${escapeHtml(input.credentials.username)}</strong><br>Temporary password: <strong style="font-family:monospace;">${escapeHtml(input.credentials.password)}</strong><br><span style="color:#77716b;">Open your RSVP link below to replace this temporary password with one of your own.</span></div></td></tr></table></td></tr>`
-    : '';
 
   const html = `<!doctype html>
 <html lang="en">
@@ -130,7 +126,6 @@ export function renderInvitationEmail(input: InvitationEmailData): { html: strin
         ${tagline ? `<tr><td align="center" style="padding:0 28px;">${tagline}</td></tr>` : ''}
         <tr><td style="padding:24px 22px 0;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>${infoRow('Date', date)}${infoRow('Time', time)}</tr><tr>${infoRow('Venue', input.venue)}${infoRow('Your pass', input.pass)}</tr></table></td></tr>
         <tr><td align="center" style="padding:24px 24px 0;font-family:Arial,sans-serif;font-size:13px;line-height:21px;color:#77716b;">Kindly reply by <strong style="color:#262521;">${escapeHtml(expiry)}</strong><br>Reference <strong style="color:#262521;">${escapeHtml(input.reference)}</strong></td></tr>
-        ${credentialsBlock}
         <tr><td align="center" style="padding:20px 24px 0;"><a href="${safeLink}" style="display:inline-block;padding:14px 26px;border-radius:28px;background:#ead4ad;color:#28261f;text-decoration:none;font-family:Arial,sans-serif;font-size:14px;font-weight:bold;">View invitation &amp; RSVP</a></td></tr>
         <tr><td align="center" style="padding:14px 24px 28px;font-family:Arial,sans-serif;font-size:12px;line-height:19px;color:#77716b;">Open the invitation to accept or decline.<br>If the button doesn’t work, use this link:<br><a href="${safeLink}" style="color:#426b62;word-break:break-all;">${safeLink}</a></td></tr>
       </table>

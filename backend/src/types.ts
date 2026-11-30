@@ -73,11 +73,8 @@ export interface DbEvent {
 
 export interface DbRsvpGuest {
   id: string;
-  auth_user_id: string | null;
   name: string;
   email: string;
-  password_temporary: boolean;
-  credentials_sent_at: string | null;
   department: string;
   job_title: string | null;
   interests: string[];

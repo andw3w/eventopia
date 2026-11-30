@@ -514,9 +514,11 @@ a.hover-lift:active, button.hover-lift:active, .hover-lift:has(.stretched-link:a
 .recharts-tooltip-wrapper { outline: none; }
 .recharts-legend-item-text { color: rgb(var(--c-muted)) !important; font-size: 12px; }
 
-/* html5-qrcode cleanup */
-#qr-reader video { object-fit: cover; width: 100% !important; height: 100% !important; border-radius: 1rem; }
+/* html5-qrcode cleanup — don't override the video's size or object-fit: the
+   library aligns its scan region with the video's own client dimensions, so
+   stretching/cropping the preview makes the scanner sample the wrong area. */
 #qr-reader { border: none !important; }
+#qr-reader video { display: block; margin: auto; max-width: 100%; border-radius: 0.75rem; }
 #qr-reader img[alt='Info icon'] { display: none; }
 
 /* Reduced motion — OS preference or the in-app toggle (Settings → Appearance).

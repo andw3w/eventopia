@@ -146,7 +146,7 @@ Motion uses Framer Motion only. It respects the system and in-app *reduce motion
 | Area | Reality |
 |---|---|
 | Accounts and data | Supabase Auth manages staff credentials through the backend; `users` is staff-only and every application/RSVP guest lives in the `rsvp_guests` table. |
-| Invitations | Authenticated organizers send backend-issued RSVP links through Gmail SMTP, with a temporary Supabase account password. Guests replace it from the RSVP page. |
+| Invitations | Authenticated organizers send backend-issued RSVP links through Gmail SMTP. Guests respond from the private link — no account or password. |
 | Push notifications | Simulated in the browser. |
 | AI recommendations and Concierge | Rule-based scoring over local data, not a trained model. |
 | QR validation | Validated by the backend when available, with a local fallback; the ticket code is a bearer credential, not a secure identity proof. Scanning a pass QR on a phone opens the guest's RSVP (`/p/:id`). |

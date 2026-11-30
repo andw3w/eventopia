@@ -293,28 +293,48 @@ function CameraScanner({ ok, onScan, onFallback }: { ok: boolean; onScan: (text:
   const ref = useRef<{ stop: () => Promise<void>; isScanning?: boolean } | null>(null);
   const lastRef = useRef<{ t: string; at: number }>({ t: '', at: 0 });
   const cb = useRef(onScan); cb.current = onScan;
-  const stop = useCallback(async () => { try { if (ref.current?.isScanning) await ref.current.stop(); } catch { /* ignore */ } ref.current = null; setState('idle'); }, []);
+  const stop = useCallback(async () => { try { if (ref.current) await ref.current.stop(); } catch { /* ignore */ } ref.current = null; setState('idle'); }, []);
   useEffect(() => () => { void stop(); }, [stop]);
   const start = async () => {
     setState('starting'); setErr('');
     try {
-      const { Html5Qrcode } = await import('html5-qrcode');
-      const q = new Html5Qrcode('qr-reader', { verbose: false } as never);
-      ref.current = q as never;
-      await q.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 240, height: 240 } }, (text) => {
-        const now = Date.now();
-        if (text === lastRef.current.t && now - lastRef.current.at < 2500) return;
-        lastRef.current = { t: text, at: now };
-        cb.current(text);
-      }, () => { /* frame without code */ });
+      const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import('html5-qrcode');
+      // ZXing reads our small, dense pass QR codes more reliably than the
+      // platform BarcodeDetector, and restricting formats avoids wasted scans.
+      const q = new Html5Qrcode('qr-reader', {
+        verbose: false,
+        useBarCodeDetectorIfSupported: false,
+        formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+      });
+      ref.current = q;
+      await q.start(
+        { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+        {
+          fps: 20,
+          qrbox: (width, height) => {
+            // A fixed 240px box is larger than many phone viewfinders. Scale it
+            // to the actual stream so the encoder always sees a useful region.
+            const shortest = Math.min(width, height);
+            const side = Math.min(shortest, Math.max(160, Math.floor(shortest * 0.8)));
+            return { width: side, height: side };
+          },
+        },
+        (text) => {
+          const now = Date.now();
+          if (text === lastRef.current.t && now - lastRef.current.at < 2500) return;
+          lastRef.current = { t: text, at: now };
+          cb.current(text);
+        },
+        () => { /* frame without code */ },
+      );
       setState('running');
     } catch (e) { setState('error'); setErr(e instanceof Error ? e.message : String(e)); ref.current = null; }
   };
   if (!ok) return <div className="bento p-6"><EmptyState icon={CameraOff} title="Camera not available here" message="Browsers only allow camera access on HTTPS or localhost, with permission. Use the simulator for the demo." action={<Button onClick={onFallback}>Use simulator</Button>} /></div>;
   return (
     <div className="bento overflow-hidden">
-      <div className="relative aspect-square max-h-[420px] w-full bg-forest sm:aspect-video">
-        <div id="qr-reader" className="h-full w-full [&_video]:h-full [&_video]:w-full [&_video]:object-cover" />
+      <div className="relative aspect-video max-h-[420px] w-full bg-forest">
+        <div id="qr-reader" className="h-full w-full" />
         {state !== 'running' && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center text-ivory">
             <div className="relative h-40 w-40 rounded-2xl border-2 border-dashed border-champagne/70"><ScanLine className="absolute inset-0 m-auto h-12 w-12 text-champagne" /></div>

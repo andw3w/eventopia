@@ -14,7 +14,6 @@ import {
   queueMail,
 } from '../lib/services';
 import { authenticate, requireRole } from '../middleware/auth';
-import { ensureGuestAccount, guestPasswordSchema } from '../lib/guestAccounts';
 import type { DbEvent, DbInvitation, DbRegistration, DbRsvpGuest, DbUser } from '../types';
 
 export const invitationsRouter = Router();
@@ -121,13 +120,8 @@ async function issueForRegistration(
   if (venueError) fail(venueError);
   const venueName = venue ? `${venue.name}${venue.building ? ` · ${venue.building}` : ''}` : 'To be announced';
   const tierLabels = { general: 'General Pass', vip: 'VIP Champagne Pass', speaker: 'Speaker Pass' } as const;
-  // Creates (or rotates) the guest's Supabase account. Null once they have
-  // replaced the temporary password — reminders then carry the link only.
-  const credentials = await ensureGuestAccount(guest);
-
   await queueMail({
     kind: mailKind,
-    credentials: credentials ?? undefined,
     to: guest.email,
     toName: guest.name,
     guestId: guest.id,
@@ -155,7 +149,6 @@ async function issueForRegistration(
       link,
       kind: mailKind,
       direct: registration.source === 'manual',
-      credentials: credentials ?? undefined,
     },
   });
 
@@ -418,7 +411,6 @@ rsvpRouter.get(
         id: guest.id,
         name: guest.name,
         email: guest.email,
-        password_temporary: guest.password_temporary,
       },
       event: eventSummary(event),
       venue: invitation.event.venue,
@@ -525,7 +517,6 @@ rsvpRouter.post(
         id: fresh.guest.id,
         name: fresh.guest.name,
         email: fresh.guest.email,
-        password_temporary: fresh.guest.password_temporary,
       },
       event: eventSummary(fresh.event),
       venue: fresh.event.venue,
@@ -552,30 +543,5 @@ rsvpRouter.post(
         expired: false,
       },
     });
-  }),
-);
-
-/** Replace the emailed temporary password. The private RSVP token authorizes the change. */
-rsvpRouter.post(
-  '/:token/password',
-  asyncHandler(async (req, res) => {
-    const input = parse(z.object({ new_password: guestPasswordSchema }), req.body);
-    const { guest } = await loadInvitation(req.params.token);
-
-    if (!guest.auth_user_id) {
-      throw new ApiError(409, 'No guest account is linked to this invitation. Ask the organizer for a new one.');
-    }
-    const { error } = await supabaseAdmin.auth.admin.updateUserById(guest.auth_user_id, {
-      password: input.new_password,
-    });
-    if (error) fail(error);
-
-    const { error: flagError } = await supabaseAdmin
-      .from('rsvp_guests')
-      .update({ password_temporary: false })
-      .eq('id', guest.id);
-    if (flagError) fail(flagError);
-
-    ok(res, { updated: true });
   }),
 );

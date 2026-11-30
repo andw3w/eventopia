@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, X, UserCheck, ClipboardX, QrCode, Undo2 } from 'lucide-react';
+import { Check, X, ClipboardX, QrCode, Undo2 } from 'lucide-react';
 import type { Registration } from '@/types';
 import { useData } from '@/store/data';
 import { useCurrentUser } from '@/store/session';
@@ -10,13 +10,13 @@ import { Button } from '@/components/ui/Button';
 import { toast } from '@/store/toast';
 import { fmtDateTime, relTime, cn } from '@/lib/utils';
 
-export function RegistrationTable({ regs, showEvent, canManage, onTicket, onCheckIn, onUndo }: {
+export function RegistrationTable({ regs, showEvent, canManage, onTicket, onUndo }: {
   regs: Registration[]; showEvent?: boolean; canManage: boolean; onTicket?: (r: Registration) => void;
-  /** API-backed actions; when omitted the local workspace actions are used. */
-  onCheckIn?: (r: Registration) => Promise<void>; onUndo?: (r: Registration) => Promise<void>;
+  /** API-backed undo; when omitted the local workspace action is used. */
+  onUndo?: (r: Registration) => Promise<void>;
 }) {
   const me = useCurrentUser()!;
-  const { users, events, decideRegistration, checkIn, undoCheckIn } = useData();
+  const { users, events, decideRegistration, undoCheckIn } = useData();
   const [selected, setSelected] = useState<string[]>([]);
   const user = (id: string) => users.find((u) => u.id === id);
   const event = (id: string) => events.find((e) => e.id === id);
@@ -33,14 +33,6 @@ export function RegistrationTable({ regs, showEvent, canManage, onTicket, onChec
     setSelected([]);
     toast.success(`${ids.length} registration(s) ${s}`);
   };
-  const manualCheckIn = async (r: Registration) => {
-    if (onCheckIn) { await onCheckIn(r); return; }
-    const res = checkIn(r.id, 'manual', me.id);
-    if (res.status === 'success') toast.success('Attendance recorded', user(r.userId)?.name);
-    else if (res.status === 'duplicate') toast.warning('Already checked in');
-    else toast.error('Cannot check in', 'Only approved registrations can be checked in.');
-  };
-
   const actionCell = (r: Registration) => (
     <div className="flex items-center justify-end gap-1.5">
       {canManage && r.status === 'pending' && (
@@ -49,8 +41,7 @@ export function RegistrationTable({ regs, showEvent, canManage, onTicket, onChec
           <Button size="icon-sm" variant="ghost" onClick={() => decide(r, 'rejected')} aria-label={`Reject ${user(r.userId)?.name}`}><X className="h-4 w-4 text-danger" /></Button>
         </>
       )}
-      {canManage && r.status === 'approved' && !r.checkedInAt && <Button size="sm" variant="secondary" icon={<UserCheck className="h-3.5 w-3.5" />} onClick={() => void manualCheckIn(r)}>Check in</Button>}
-      {canManage && r.checkedInAt && <Button size="icon-sm" variant="ghost" onClick={() => { if (onUndo) void onUndo(r); else { undoCheckIn(r.id, me.id); toast.info('Check-in reverted'); } }} aria-label="Undo check-in" title="Undo check-in"><Undo2 className="h-4 w-4" /></Button>}
+      {canManage && r.checkedInAt && <Button size="icon-sm" variant="ghost" onClick={() => { if (onUndo) void onUndo(r); else { undoCheckIn(r.id, me.id); toast.info('Marked as not checked in'); } }} aria-label="Mark as not checked in" title="Mark as not checked in"><Undo2 className="h-4 w-4" /></Button>}
       {r.status === 'approved' && onTicket && <Button size="icon-sm" variant="ghost" onClick={() => onTicket(r)} aria-label="Preview QR ticket" title="Preview ticket"><QrCode className="h-4 w-4" /></Button>}
     </div>
   );
@@ -60,7 +51,9 @@ export function RegistrationTable({ regs, showEvent, canManage, onTicket, onChec
     ...(showEvent ? [{ key: 'e', header: 'Event', sort: (r: Registration) => event(r.eventId)?.title ?? '', cell: (r: Registration) => <span className="line-clamp-1 max-w-[16rem] text-muted">{event(r.eventId)?.title}</span> }] : []),
     { key: 'd', header: 'Registered', sort: (r) => r.registeredAt, cell: (r) => <span className="whitespace-nowrap text-muted" title={fmtDateTime(r.registeredAt)}>{relTime(r.registeredAt)}{r.manual && <Badge className="ml-2">Manual</Badge>}</span> },
     { key: 's', header: 'Status', sort: (r) => r.status, cell: (r) => <StatusBadge status={r.status} /> },
-    { key: 'a', header: 'Attendance', sort: (r) => r.checkedInAt ?? '', cell: (r) => r.checkedInAt ? <span className="text-xs font-medium text-success">✓ {fmtDateTime(r.checkedInAt)}</span> : <span className="text-xs text-muted">—</span> },
+    { key: 'a', header: 'Attendance', sort: (r) => (r.checkedInAt ? 1 : 0), cell: (r) => r.checkedInAt
+      ? <Badge tone="success">Present</Badge>
+      : <Badge tone="neutral">Not checked in</Badge> },
     { key: 'x', header: <span className="sr-only">Actions</span>, cell: actionCell, className: 'text-right' },
   ];
 
@@ -88,7 +81,7 @@ export function RegistrationTable({ regs, showEvent, canManage, onTicket, onChec
                   <div className="flex items-start justify-between gap-2"><p className="truncate font-semibold">{u?.name}</p><StatusBadge status={r.status} /></div>
                   <p className="truncate text-xs text-muted">{u?.studentId ?? u?.email}</p>
                   {showEvent && <p className="mt-0.5 line-clamp-1 text-xs text-ink/75">{event(r.eventId)?.title}</p>}
-                  <p className="mt-0.5 text-xs text-muted">{r.checkedInAt ? `Checked in ${relTime(r.checkedInAt)}` : `Registered ${relTime(r.registeredAt)}`}</p>
+                  <p className="mt-0.5">{r.checkedInAt ? <Badge tone="success">Present</Badge> : <Badge tone="neutral">Not checked in</Badge>}</p>
                 </div>
               </div>
               <div className="mt-2 flex justify-end">{actionCell(r)}</div>

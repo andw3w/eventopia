@@ -4,6 +4,9 @@
 -- Invited guests get a real Supabase Auth account so the credentials in the
 -- invitation email are valid. The guest profile stays in rsvp_guests — staff
 -- accounts remain the only rows in `users` (see migration 26).
+--
+-- SUPERSEDED by migration 29: the temporary-password flow was removed and the
+-- columns added below are dropped again. Kept here as a historical record.
 -- ============================================================================
 
 alter table rsvp_guests add column if not exists auth_user_id uuid unique

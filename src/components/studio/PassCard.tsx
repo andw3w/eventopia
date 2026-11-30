@@ -42,7 +42,7 @@ export const PassCard = forwardRef<HTMLDivElement, { reg: Registration; event?: 
         <span className="absolute -right-3 h-6 w-6 rounded-full" style={{ background: 'var(--pass-notch, rgb(var(--c-bg)))' }} />
       </div>
       <div className={cn('flex items-end gap-4 px-5 pb-5', fg)}>
-        <div className="rounded-xl bg-ivory p-2 shadow-[0_0_0_1px_rgb(var(--c-champagne)/0.6)]"><QR value={token ? passUrl(reg.id, reg.ticketCode, token) : ticketPayload(reg.id, reg.ticketCode)} size={qrSize ?? (compact ? 76 : 96)} fg="#151717" bg="#F2EDEB" label={`QR code for ticket ${reg.ticketCode}`} /></div>
+        <div className="rounded-xl bg-ivory p-2 shadow-[0_0_0_1px_rgb(var(--c-champagne)/0.6)]"><QR value={token ? passUrl(reg.id, reg.ticketCode, token) : ticketPayload(reg.id, reg.ticketCode)} size={qrSize ?? (compact ? 96 : 120)} fg="#151717" bg="#F2EDEB" level="L" label={`QR code for ticket ${reg.ticketCode}`} /></div>
         <div className="min-w-0 flex-1">
           <p className={cn('text-[0.62rem] font-semibold uppercase tracking-[0.16em]', sub)}>Guest</p>
           <p className="truncate font-semibold">{user?.name ?? 'Guest'}</p>
