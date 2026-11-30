@@ -141,6 +141,30 @@ npm run build && npm start
 
 Health check: `GET http://localhost:4000/health`.
 
+## 3a. Deploy the API to Vercel
+
+Create a **second** Vercel project from the same Git repository with **Root Directory = `backend`**.
+`backend/vercel.json` builds `src/vercel.ts` with `@vercel/node` and routes every request to the Express app.
+`src/index.ts` remains the local/dev entry point and is the only place that calls `listen()`.
+
+Set these in the backend project's Production environment (never in the frontend project):
+
+| Variable | Value |
+|---|---|
+| `SUPABASE_URL` | Project URL from Supabase Settings → API |
+| `SUPABASE_ANON_KEY` | anon/public key |
+| `SUPABASE_SERVICE_ROLE_KEY` | service_role secret — server-side only |
+| `APP_URL` | `https://<your-frontend>.vercel.app` (used for RSVP links and password resets) |
+| `CORS_ORIGINS` | That exact frontend origin; do **not** use `*` in Production |
+| `GMAIL_USER`, `GMAIL_APP_PASSWORD` | Gmail App Password used for invitation email |
+
+After deployment, `GET https://<your-backend>.vercel.app/health` should return JSON. In the **frontend**
+project set `VITE_API_URL=https://<your-backend>.vercel.app` and redeploy — without it the browser bundle
+defaults to `http://localhost:5173` and falls back to the localStorage demo. Keep `APP_URL`, `CORS_ORIGINS`
+and Supabase Auth redirect URLs pointing at the final frontend domain. Cookies are set with
+`HttpOnly; Secure; SameSite=None` in production, so the frontend must call the API with `credentials: 'include'`
+(which the app already does).
+
 ## 4. Send real RSVP email
 
 Event invitations and RSVP confirmations are sent through Gmail SMTP. Enable 2-Step Verification on
@@ -163,13 +187,9 @@ invitation and acceptance requests report an explicit configuration error. Gmail
 so it may not suit high-volume events. Browser-only demo accounts continue to use the local
 simulated inbox.
 
-All authenticated calls use:
-
-```
-Authorization: Bearer <supabase-access-token>
-```
-
-Get that token from the frontend after `supabase.auth.signInWithPassword(...)`.
+All authenticated calls use the HttpOnly session cookie issued by `/api/auth/login` (or `/api/auth/register`).
+The frontend never receives Supabase tokens and sends `credentials: 'include'`; there is no `Authorization`
+header in the app. The middleware also accepts a bearer token for server-to-server callers.
 
 ## API map
 

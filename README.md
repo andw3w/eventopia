@@ -31,24 +31,37 @@ Deploy the frontend and API as **two Vercel projects** from the same Git reposit
 Vite app; the backend is an Express service. Do not put backend secrets in the frontend project.
 
 1. Push this project to a private GitHub repository, then import it into Vercel as the **frontend** project.
-   Keep the Root Directory as `.`. The included `vercel.json` sets `npm run build:spa`, publishes `dist`, and
-   sends client-side routes back to `index.html`.
+   Keep the Root Directory as `.`. The included `vercel.json` only supplies rewrites (client-side routes to
+   `index.html`, plus `/api/*` and `/health` passthrough). It deliberately does **not** set a build command —
+   a root `buildCommand` would also be applied to the backend project from the same repository. Vercel
+   auto-detects Vite (`npm run build`); set the frontend project's Build Command to `npm run build:spa` in
+   the dashboard if you prefer the faster SPA-only build.
 2. In the frontend Vercel project's Environment Variables, set `VITE_API_URL` to the backend project's HTTPS
-   origin, for example `https://eventopia-api.vercel.app` (no trailing slash). Redeploy after changing it.
+   origin (for example `https://eventopia-api.vercel.app`), with **no `/api` suffix and no trailing slash**.
+   This is baked into the bundle at build time — leaving it unset embeds `http://localhost:5173`, which makes
+   every API call fail in visitors' browsers and silently falls back to the localStorage demo. Redeploy after
+   changing it.
 3. Create a second Vercel project from the same repository for the **backend**. Set its Root Directory to
-   `backend`; Vercel detects the Express app in `backend/src/index.ts`.
+   `backend`. The API has two Vercel entry points: `backend/vercel.json` builds `backend/src/vercel.ts`, and
+   `backend/api/index.ts` is auto-detected by the Express preset. Both export the same app from
+   `backend/src/app.ts` and never call `listen()`. Local `npm run dev` / `npm start` still use
+   `backend/src/index.ts`. Leave Build Command as None in the dashboard.
 4. Add these variables to the backend project's Production environment:
    - `SUPABASE_URL`
    - `SUPABASE_ANON_KEY`
    - `SUPABASE_SERVICE_ROLE_KEY`
-   - `APP_URL` — the frontend's HTTPS origin, with no trailing slash
-   - `CORS_ORIGINS` — the exact frontend origin, with no trailing slash
-   - `GMAIL_USER` and `GMAIL_APP_PASSWORD` — required for invitation email delivery
+   - `APP_URL` — the frontend's HTTPS origin, no trailing slash, e.g. `https://eventopia-tau.vercel.app`
+   - `CORS_ORIGINS` — that exact same frontend origin (do **not** use `*` in Production)
+   - `GMAIL_USER` and `GMAIL_APP_PASSWORD` — the 16-character Gmail App Password used for invitation email delivery
 5. Deploy the backend, then the frontend. Set `APP_URL` and `CORS_ORIGINS` to the final frontend domain and
    redeploy the backend if you used a temporary domain during setup. Keep `CORS_ORIGINS` restricted to trusted
    frontend origins in Production; add Preview origins separately if you need authenticated preview testing.
-6. Confirm the backend is healthy at `https://YOUR-BACKEND.vercel.app/health`. Check the Vercel function logs
-   if it fails; missing or invalid backend environment variables prevent startup.
+6. Confirm the backend is healthy at `https://YOUR-BACKEND.vercel.app/health`. It must return JSON
+   (`{"ok":true,"service":"eventopia-api",...}`); if it returns the Eventopia HTML page, the request is still
+   being caught by the frontend's SPA rewrite. Check the Vercel function logs if it fails; missing or invalid
+   backend environment variables prevent startup.
+7. After redeploying the frontend, confirm its JS bundle no longer contains `localhost:5173`, and add
+   `https://eventopia-tau.vercel.app/forgot-password` to Supabase Auth's allowed redirect URLs.
 
 Before using the deployed app, confirm that the Supabase migrations through `27_guest_accounts.sql` have been
 applied to the intended Supabase project. Set Supabase Auth's Site URL and allowed redirect URLs to the deployed
