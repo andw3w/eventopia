@@ -1,0 +1,124 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Camera, CameraOff, CheckCircle2, Keyboard, ScanLine, XCircle } from 'lucide-react';
+import type { Registration } from '@/types';
+import type { ScanResult } from '@/store/data';
+import { useData } from '@/store/data';
+import { useCurrentUser } from '@/store/session';
+import { Button } from '@/components/ui/Button';
+import { Input } from '@/components/ui/Field';
+import { passUrl } from '@/components/ui/QR';
+import { cn, relTime } from '@/lib/utils';
+import { scanTicket as apiScanTicket } from '@/lib/staffApi';
+
+const LABEL: Record<ScanResult['status'], string> = {
+  success: 'Admitted',
+  duplicate: 'Already checked in',
+  'wrong-event': 'Pass is for another event',
+  'not-approved': 'Not approved',
+  'not-confirmed': 'RSVP not confirmed',
+  invalid: 'Unrecognised pass',
+};
+
+/**
+ * Compact check-in scanner used on the attendance page. Accepts a phone's pass QR URL, the legacy
+ * `EVENTOPIA|id|code` payload or a typed ticket code. A successful scan marks the guest present.
+ */
+export function QuickScan({ eventId, onCheckedIn }: { eventId: string; onCheckedIn: () => void }) {
+  const me = useCurrentUser();
+  const localScan = useData((s) => s.scanTicket);
+  const [mode, setMode] = useState<'camera' | 'code'>('camera');
+  const [code, setCode] = useState('');
+  const [last, setLast] = useState<ScanResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [cameraState, setCameraState] = useState<'idle' | 'starting' | 'running' | 'error'>('idle');
+  const scannerRef = useRef<{ isScanning?: boolean; stop: () => Promise<void> } | null>(null);
+  const lastRef = useRef({ text: '', at: 0 });
+
+  const run = useCallback(async (payload: string, method: Registration['checkInMethod']) => {
+    if (busy) return;
+    setBusy(true);
+    const remote = await apiScanTicket(payload, eventId, method);
+    const result = remote ?? localScan(payload, eventId, method, me?.id ?? '');
+    setLast(result);
+    setBusy(false);
+    if (result.status === 'success') {
+      try { navigator.vibrate?.(60); } catch { /* ignore */ }
+      onCheckedIn();
+    }
+  }, [busy, eventId, localScan, me?.id, onCheckedIn]);
+
+  const stop = useCallback(async () => {
+    try { if (scannerRef.current?.isScanning) await scannerRef.current.stop(); } catch { /* ignore */ }
+    scannerRef.current = null;
+    setCameraState('idle');
+  }, []);
+  useEffect(() => () => { void stop(); }, [stop]);
+
+  const start = async () => {
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      setCameraState('error');
+      return;
+    }
+    setCameraState('starting');
+    try {
+      const { Html5Qrcode } = await import('html5-qrcode');
+      const qr = new Html5Qrcode('quick-qr', { verbose: false } as never);
+      scannerRef.current = qr as never;
+      await qr.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 240, height: 240 } }, (text) => {
+        const now = Date.now();
+        if (text === lastRef.current.text && now - lastRef.current.at < 2500) return;
+        lastRef.current = { text, at: now };
+        void run(text, 'camera');
+      }, () => { /* no code in frame */ });
+      setCameraState('running');
+    } catch {
+      setCameraState('error');
+      scannerRef.current = null;
+    }
+  };
+
+  return (
+    <div className="rounded-2xl border border-line bg-surface p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="flex items-center gap-2 text-sm font-semibold"><ScanLine className="h-4 w-4 text-gold dark:text-champagne" />Scan to check in</p>
+        <div className="flex rounded-lg border border-line p-0.5">
+          {([['camera', Camera, 'Camera'], ['code', Keyboard, 'Code']] as const).map(([v, Icon, label]) => (
+            <button key={v} type="button" onClick={() => { void stop(); setMode(v); }} className={cn('flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold', mode === v ? 'bg-forest text-ivory dark:bg-champagne dark:text-forest' : 'text-muted')}>
+              <Icon className="h-3.5 w-3.5" />{label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {mode === 'camera' ? (
+        <div className="mt-3 overflow-hidden rounded-xl bg-forest">
+          <div id="quick-qr" className="h-40 w-full [&_video]:h-full [&_video]:w-full [&_video]:object-cover sm:h-52" />
+          {cameraState !== 'running' && (
+            <div className="-mt-40 flex h-40 flex-col items-center justify-center gap-2 px-4 text-center text-ivory sm:-mt-52 sm:h-52">
+              {cameraState === 'error' ? <><CameraOff className="h-6 w-6" /><p className="text-xs">Camera unavailable — use the code tab or the full scanner.</p></> : <p className="text-xs text-ivory/80">Point the camera at a guest’s pass QR.</p>}
+            </div>
+          )}
+        </div>
+      ) : (
+        <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (code.trim()) { void run(code.trim(), 'code'); setCode(''); } }}>
+          <Input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Ticket code or pass URL" aria-label="Ticket code" className="font-mono" />
+          <Button type="submit" disabled={!code.trim() || busy}>Check in</Button>
+        </form>
+      )}
+      <div className="mt-2 flex flex-wrap gap-2">
+        {mode === 'camera' && cameraState === 'running'
+          ? <Button variant="secondary" size="sm" onClick={() => void stop()} icon={<CameraOff className="h-3.5 w-3.5" />}>Stop</Button>
+          : mode === 'camera' ? <Button size="sm" onClick={() => void start()} loading={cameraState === 'starting'} icon={<Camera className="h-3.5 w-3.5" />}>Start camera</Button> : null}
+        <Button variant="ghost" size="sm" onClick={() => window.open('/organizer/scanner', '_self')}>Full scanner</Button>
+      </div>
+
+      {last && (
+        <div role="status" aria-live="polite" className={cn('mt-3 flex items-center gap-2 rounded-xl px-3 py-2 text-sm', last.status === 'success' ? 'bg-success/10 text-success' : 'bg-danger/10 text-danger')} data-testid="quick-scan-result">
+          {last.status === 'success' ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : <XCircle className="h-4 w-4 shrink-0" />}
+          <span className="min-w-0 flex-1 truncate"><span className="font-semibold">{LABEL[last.status]}</span>{last.status !== 'invalid' && last.user ? ` · ${last.user.name}` : last.status === 'invalid' ? ` · ${last.message}` : ''}</span>
+          {last.status !== 'invalid' && <a className="shrink-0 font-mono text-[0.7rem] underline" href={passUrl(last.registration.id, last.registration.ticketCode)} target="_blank" rel="noreferrer">RSVP</a>}
+        </div>
+      )}
+    </div>
+  );
+}
