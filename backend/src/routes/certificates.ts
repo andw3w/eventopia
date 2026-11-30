@@ -52,6 +52,46 @@ certificatesRouter.put(
   }),
 );
 
+certificatesRouter.get(
+  '/certificates/verify/:code',
+  asyncHandler(async (req, res) => {
+    const code = req.params.code.trim().toUpperCase();
+    let offset = 0;
+    let match: { id: string; event_id: string; guest_id: string; checked_in_at: string } | null = null;
+    while (!match) {
+      const { data, error } = await supabaseAdmin
+        .from('registrations')
+        .select('id,event_id,guest_id,checked_in_at')
+        .eq('status', 'approved')
+        .not('checked_in_at', 'is', null)
+        .range(offset, offset + 999);
+      if (error) fail(error);
+      const rows = data ?? [];
+      match = rows.find((row) => {
+        let hash = 0;
+        for (const character of row.id + row.event_id) hash = (hash * 33 + character.charCodeAt(0)) >>> 0;
+        return `CERT-${hash.toString(36).toUpperCase().padStart(7, '0').slice(0, 7)}` === code;
+      }) ?? null;
+      if (rows.length < 1000) break;
+      offset += rows.length;
+    }
+
+    if (!match) return ok(res, { valid: false });
+    const [{ data: guest, error: guestError }, { data: event, error: eventError }] = await Promise.all([
+      supabaseAdmin.from('rsvp_guests').select('name').eq('id', match.guest_id).maybeSingle(),
+      supabaseAdmin.from('events').select('title,date').eq('id', match.event_id).maybeSingle(),
+    ]);
+    if (guestError) fail(guestError);
+    if (eventError) fail(eventError);
+    ok(res, {
+      valid: Boolean(guest && event),
+      guest: guest ? { name: guest.name } : null,
+      event: event ? { title: event.title, date: event.date } : null,
+      checked_in_at: match.checked_in_at,
+    });
+  }),
+);
+
 certificatesRouter.post(
   '/events/:eventId/certificates/notify',
   asyncHandler(async (req, res) => {

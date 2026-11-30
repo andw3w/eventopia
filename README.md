@@ -63,7 +63,7 @@ Vite app; the backend is an Express service. Do not put backend secrets in the f
 7. After redeploying the frontend, confirm its JS bundle no longer contains `localhost:5173`, and add
    `https://eventopia-tau.vercel.app/forgot-password` to Supabase Auth's allowed redirect URLs.
 
-Before using the deployed app, confirm that the Supabase migrations through `27_guest_accounts.sql` have been
+Before using the deployed app, confirm that the Supabase migrations through `28_event_categories.sql` have been
 applied to the intended Supabase project. Set Supabase Auth's Site URL and allowed redirect URLs to the deployed
 frontend domain as well. Never add `SUPABASE_SERVICE_ROLE_KEY` or the Gmail App Password to the frontend project.
 

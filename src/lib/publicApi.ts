@@ -9,9 +9,10 @@
  * Only aggregate counts cross this boundary — never guest names, emails or application answers.
  */
 import { z } from 'zod';
-import type { CampusEvent, EventCategory, Interest, Registration, Session, TicketTier, Venue } from '@/types';
+import type { CampusEvent, Interest, Registration, Session, TicketTier, Venue } from '@/types';
 import { BackendApiError, backendRequest } from '@/lib/backend';
 import { statusOf, type PublicStatus, type StatusView } from '@/lib/publicEvents';
+import { normalizeEventCategory } from '@/lib/eventCategories';
 
 /* ------------------------------------------------------------------ row schemas */
 
@@ -106,7 +107,7 @@ export function toCampusEvent(row: EventRow): CampusEvent {
     id: row.id,
     title: row.title,
     description: row.description,
-    category: row.category as EventCategory,
+    category: normalizeEventCategory(row.category),
     poster: row.poster,
     date: row.date,
     startTime: row.start_time,

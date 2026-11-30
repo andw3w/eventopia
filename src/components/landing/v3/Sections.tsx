@@ -125,11 +125,20 @@ function ListRow({ e, i, going, venue }: { e: CampusEvent; i: number; going: Ret
 /* ============================================================== Categories */
 
 const CAT_PHOTO: Record<EventCategory, PhotoKey> = {
-  Summit: 'summit', Gala: 'gala', Forum: 'forum', Concert: 'family-concert', Masterclass: 'floral', Salon: 'breakfast', Workshop: 'roundtable', Retreat: 'retreat',
+  'Conferences & Conventions': 'summit',
+  'Trade Shows & Exhibitions': 'forum',
+  'Workshops & Training': 'floral',
+  'Product Launches': 'chamber',
+  'Team-Building & Appreciation Events': 'gala',
+  'Board, Shareholder & Networking Events': 'breakfast',
 };
 const CAT_LINE: Record<EventCategory, string> = {
-  Summit: 'Big ideas, big rooms', Gala: 'Black tie & candlelight', Forum: 'Debate that moves things', Concert: 'Music for the whole family',
-  Masterclass: 'Learn from the best', Salon: 'Small tables, big talk', Workshop: 'Hands-on, side by side', Retreat: 'Slow down, breathe out',
+  'Conferences & Conventions': 'Keynotes, panels, and industry-wide conversations',
+  'Trade Shows & Exhibitions': 'Showcase products, meet partners, and spark new business',
+  'Workshops & Training': 'Hands-on sessions that build practical skills',
+  'Product Launches': 'Introduce new products and build customer excitement',
+  'Team-Building & Appreciation Events': 'Bring teams together and recognize great work',
+  'Board, Shareholder & Networking Events': 'Governance, strategy, and professional connections',
 };
 
 /**
@@ -137,7 +146,7 @@ const CAT_LINE: Record<EventCategory, string> = {
  * picture beside the list cross-fades to whichever format you hover or focus.
  */
 export function Categories({ data }: { data: LandingData }) {
-  const [cur, setCur] = useState<EventCategory>('Concert');
+  const [cur, setCur] = useState<EventCategory>('Conferences & Conventions');
   const reduced = useReducedMotionPref();
   return (
     <section id="categories" aria-labelledby="cat-title" data-scene="1" className="l-section !pt-[clamp(2.5rem,1.5rem+3vw,4.5rem)]">
@@ -147,7 +156,7 @@ export function Categories({ data }: { data: LandingData }) {
             <div className="lg:sticky lg:top-28">
               <Chapter n="02">Explore by format</Chapter>
               <Heading id="cat-title" text="Something for | *every* kind of evening." className="l-h2 mt-5" />
-              <Lines delay={0.15} className="l-lead mt-6 max-w-md">Eight formats — from family concerts to black-tie galas. Choose one to see what’s coming up.</Lines>
+              <Lines delay={0.15} className="l-lead mt-6 max-w-md">Six kinds of corporate events — from major conventions to hands-on training. Choose one to see what’s coming up.</Lines>
               <Rise delay={0.3} className="mt-10 hidden lg:block">
                 <div className="relative aspect-[4/3.4] overflow-hidden rounded-[26px] bg-surface2">
                   <AnimatePresence initial={false}>
@@ -171,7 +180,7 @@ export function Categories({ data }: { data: LandingData }) {
               const Icon = CATEGORY_META[f.category].icon;
               return (
                 <Rise as="li" key={f.category} i={i} className="border-b border-ink/[0.09] first:border-t">
-                  <Link to={`/events?format=${f.category}`} onMouseEnter={() => setCur(f.category)} onFocus={() => setCur(f.category)}
+                  <Link to={`/events?${new URLSearchParams({ format: f.category }).toString()}`} onMouseEnter={() => setCur(f.category)} onFocus={() => setCur(f.category)}
                     className="group relative flex items-center gap-5 py-5 sm:gap-6 sm:py-6">
                     <span aria-hidden className="absolute inset-y-1.5 -left-4 -right-4 -z-10 rounded-2xl bg-ink/[0.035] opacity-0 transition-opacity duration-500 group-hover:opacity-100" />
                     <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-ink/[0.1] text-gold-ink transition-[background-color,border-color,color,transform] duration-500 group-hover:-rotate-6 group-hover:border-champagne group-hover:bg-champagne group-hover:text-forest dark:text-champagne dark:group-hover:text-forest">

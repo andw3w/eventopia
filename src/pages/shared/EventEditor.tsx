@@ -8,7 +8,6 @@ import { PageHeader, EmptyState } from '@/components/ui/Misc';
 import { ButtonLink } from '@/components/ui/Button';
 import { EventWizard } from '@/components/event/EventWizard';
 import { toast } from '@/store/toast';
-import { sleep } from '@/lib/utils';
 import { backendRequest, toBackendEvent } from '@/lib/backend';
 import { z } from 'zod';
 
@@ -40,30 +39,18 @@ export default function EventEditor({ role }: { role: Role }) {
         onSubmit={async (v) => {
           setBusy(true);
           try {
-            if (me.authUserId) {
-              const payload = JSON.stringify(toBackendEvent(v));
-              if (event) {
-                await backendRequest(`/api/events/${event.id}`, savedEventSchema, { method: 'PATCH', body: payload });
-                updateEvent(event.id, v, me.id);
-                toast.success('Changes saved', event.title);
-                navigate(`${base}/events/${event.id}`);
-              } else {
-                const remote = await backendRequest('/api/events', savedEventSchema, { method: 'POST', body: payload });
-                const newId = createEvent({ ...v, id: remote.id, slug: remote.slug }, me.id);
-                toast.success(v.status === 'draft' ? 'Draft saved' : 'Event published', v.title);
-                navigate(`${base}/events/${newId}`);
-              }
+            if (!me.authUserId) throw new Error('Your organizer profile is not linked to the database. Sign in again before saving.');
+            const payload = JSON.stringify(toBackendEvent(v));
+            if (event) {
+              await backendRequest(`/api/events/${event.id}`, savedEventSchema, { method: 'PATCH', body: payload });
+              updateEvent(event.id, v, me.id);
+              toast.success('Changes saved', event.title);
+              navigate(`${base}/events/${event.id}`);
             } else {
-              await sleep(500);
-              if (event) {
-                updateEvent(event.id, v, me.id);
-                toast.success('Changes saved', event.title);
-                navigate(`${base}/events/${event.id}`);
-              } else {
-                const newId = createEvent(v, me.id);
-                toast.success(v.status === 'draft' ? 'Draft saved' : 'Event published', v.title);
-                navigate(`${base}/events/${newId}`);
-              }
+              const remote = await backendRequest('/api/events', savedEventSchema, { method: 'POST', body: payload });
+              const newId = createEvent({ ...v, id: remote.id, slug: remote.slug }, me.id);
+              toast.success(v.status === 'draft' ? 'Draft saved' : 'Event published', v.title);
+              navigate(`${base}/events/${newId}`);
             }
           } catch (error) {
             toast.error('Could not save event', error instanceof Error ? error.message : 'Please try again.');

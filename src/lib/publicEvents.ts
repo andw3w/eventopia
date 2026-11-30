@@ -2,6 +2,7 @@ import type { CampusEvent, EventCategory, Invitation, Registration, Session, Tic
 import { TIER_LABEL } from '@/types';
 import { eventPhase, eventStats, registrationOpen, sortByDate } from '@/lib/selectors';
 import { todayYMD } from '@/lib/utils';
+import { parseEventCategory } from '@/lib/eventCategories';
 
 /**
  * Public-site helpers. Everything here works on event-level data only: nothing derived from an
@@ -28,7 +29,7 @@ export function readFilters(sp: URLSearchParams): EventFilters {
   const pass = sp.get('pass');
   return {
     q: sp.get('q') ?? '',
-    format: (sp.get('format') ?? '') as EventFilters['format'],
+    format: parseEventCategory(sp.get('format')),
     month: /^\d{4}-\d{2}$/.test(sp.get('month') ?? '') ? sp.get('month')! : '',
     pass: pass === 'free' || pass === 'paid' || pass === 'vip' ? pass : '',
     open: sp.get('open') === '1',

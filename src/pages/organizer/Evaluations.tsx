@@ -19,6 +19,8 @@ import { toast } from '@/store/toast';
 import { confirm } from '@/store/confirm';
 import { Stagger } from '@/components/animated/Stagger';
 import { TabPanel } from '@/components/animated/TabPanel';
+import { useStaffRegistrations } from '@/hooks/useStaffData';
+import { deleteEvaluationRemote, loadEvaluations, saveEvaluationRemote } from '@/lib/staffApi';
 
 const TYPE_META: Record<QuestionType, { label: string; icon: typeof Star }> = { rating: { label: 'Rating (1–5)', icon: Star }, choice: { label: 'Multiple choice', icon: ListChecks }, text: { label: 'Text answer', icon: AlignLeft } };
 const starter = (): EvalQuestion[] => [
@@ -32,16 +34,33 @@ type Draft = Pick<EvaluationForm, 'title' | 'intro' | 'questions' | 'published'>
 export default function Evaluations() {
   const me = useCurrentUser()!;
   const mine = useMyEvents().filter((e) => e.status !== 'cancelled');
-  const { evaluationForms, evaluationResponses, registrations, saveForm, setFormPublished, deleteForm } = useData();
+  const { evaluationForms, evaluationResponses, saveForm, deleteForm } = useData();
   const [eventId, setEventId] = useEventParam(mine.find((e) => evaluationForms.some((f) => f.eventId === e.id))?.id ?? mine[0]?.id, false, mine);
+  const { registrations } = useStaffRegistrations(eventId, [eventId]);
+  const [loadError, setLoadError] = useState(false);
   const event = mine.find((e) => e.id === eventId);
   const form = evaluationForms.find((f) => f.eventId === eventId);
   const [tab, setTab] = useState<'builder' | 'results'>(form && evaluationResponses.some((r) => r.formId === form.id) ? 'results' : 'builder');
   const toDraft = (f?: EvaluationForm): Draft | null => (f ? { id: f.id, title: f.title, intro: f.intro, questions: f.questions, published: f.published } : null);
   const [draft, setDraft] = useState<Draft | null>(() => toDraft(form));
   const [preview, setPreview] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => { setDraft(toDraft(form)); }, [form?.id, eventId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    let alive = true;
+    void loadEvaluations(eventId).then((data) => {
+      if (!alive) return;
+      setLoadError(data === null);
+      if (!data) return;
+      useData.setState((state) => ({
+        evaluationForms: [...state.evaluationForms.filter((item) => item.eventId !== eventId), ...data.forms],
+        evaluationResponses: [...state.evaluationResponses.filter((item) => item.eventId !== eventId), ...data.responses],
+        users: [...new Map([...state.users, ...data.guests].map((user) => [user.id, user])).values()],
+      }));
+    });
+    return () => { alive = false; };
+  }, [eventId]);
   const dirty = useMemo(() => !!draft && (!form || JSON.stringify({ t: draft.title, i: draft.intro, q: draft.questions }) !== JSON.stringify({ t: form.title, i: form.intro, q: form.questions })), [draft, form]);
 
   if (!event) return <div><PageHeader title="Evaluations" /><Card><EmptyState icon={MessageSquareHeart} title="No events yet" action={<ButtonLink to="/organizer/events/new">Create event</ButtonLink>} /></Card></div>;
@@ -50,15 +69,32 @@ export default function Evaluations() {
 
   const setQ = (id: string, patch: Partial<EvalQuestion>) => setDraft((d) => d && { ...d, questions: d.questions.map((q) => (q.id === id ? { ...q, ...patch } : q)) });
   const addQ = (type: QuestionType) => setDraft((d) => d && { ...d, questions: [...d.questions, { id: uid('q'), type, label: '', required: type === 'rating', options: type === 'choice' ? ['Option 1', 'Option 2'] : undefined }] });
-  const save = (publish?: boolean) => {
+  const save = async (publish?: boolean) => {
     if (!draft) return;
     if (!draft.title.trim()) return toast.error('Add a form title');
     if (!draft.questions.length) return toast.error('Add at least one question');
     const bad = draft.questions.find((q) => !q.label.trim() || (q.type === 'choice' && (q.options ?? []).filter((o) => o.trim()).length < 2));
     if (bad) return toast.error('Incomplete question', bad.label.trim() ? 'Multiple choice needs at least two options.' : 'Every question needs a prompt.');
     if (responses.length && form && JSON.stringify(form.questions.map((q) => q.id)) !== JSON.stringify(draft.questions.map((q) => q.id))) toast.warning('Heads up', 'Changing questions after responses may leave some answers without a matching question.');
-    saveForm({ id: draft.id, eventId: event.id, title: draft.title.trim(), intro: draft.intro, questions: draft.questions.map((q) => ({ ...q, options: q.options?.filter((o) => o.trim()) })), published: publish ?? form?.published ?? false }, me.id);
-    toast.success(publish ? 'Evaluation published' : 'Evaluation saved', publish ? 'Attendees were notified in-app (simulated).' : undefined);
+    setSaving(true);
+    try {
+      const saved = await saveEvaluationRemote(event.id, {
+        id: draft.id,
+        eventId: event.id,
+        title: draft.title.trim(),
+        intro: draft.intro,
+        questions: draft.questions.map((q) => ({ ...q, options: q.options?.filter((o) => o.trim()) })),
+        published: publish ?? form?.published ?? false,
+      });
+      if (!saved) { toast.error('Could not save evaluation', 'The database did not confirm the change.'); return; }
+      saveForm(saved, me.id);
+      setDraft(toDraft(saved));
+      toast.success(publish ? 'Evaluation published' : 'Evaluation saved');
+    } catch (error) {
+      toast.error('Could not save evaluation', error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -69,6 +105,7 @@ export default function Evaluations() {
         {form && <Badge tone={form.published ? 'success' : 'neutral'} dot className="self-start sm:self-center">{form.published ? 'Published' : 'Not published'}</Badge>}
         {form && <Tabs className="sm:ml-auto" value={tab} onChange={setTab} layoutId="eval-tab" items={[{ value: 'builder', label: 'Form builder' }, { value: 'results', label: 'Results', count: responses.length }]} />}
       </div>
+      {loadError && <p role="alert" className="rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning">Evaluation data could not be loaded from the database. Displayed forms may be stale.</p>}
 
       <TabPanel tabKey={!draft ? 'none' : tab === 'builder' || !form ? 'builder' : 'results'}>
       {!draft ? (
@@ -91,11 +128,17 @@ export default function Evaluations() {
             <Card className="sticky top-20 space-y-3 p-5">
               <p className="text-sm font-semibold">{draft.questions.length} question{draft.questions.length === 1 ? '' : 's'} · {draft.questions.filter((q) => q.required).length} required</p>
               <Button className="w-full" variant="secondary" icon={<Eye className="h-4 w-4" />} onClick={() => setPreview(true)}>Preview as participant</Button>
-              <Button className="w-full" variant="secondary" icon={<Save className="h-4 w-4" />} onClick={() => save()} disabled={!!form && !dirty}>{form ? (dirty ? 'Save changes' : 'Saved') : 'Save draft'}</Button>
+              <Button className="w-full" variant="secondary" icon={<Save className="h-4 w-4" />} onClick={() => { void save(); }} disabled={saving || (!!form && !dirty)}>{form ? (dirty ? 'Save changes' : 'Saved') : 'Save draft'}</Button>
               {form?.published
-                ? <Button className="w-full" variant="ghost" icon={<EyeOff className="h-4 w-4" />} onClick={() => { if (form) { setFormPublished(form.id, false, me.id); toast.info('Evaluation unpublished'); } }}>Unpublish</Button>
-                : <Button className="w-full" icon={<Send className="h-4 w-4" />} onClick={() => save(true)}>Save & publish</Button>}
-              {form && <Button className="w-full" variant="ghost" icon={<Trash2 className="h-4 w-4" />} onClick={async () => { if (await confirm({ title: 'Delete evaluation form?', message: `This also removes ${responses.length} response(s).`, confirmLabel: 'Delete', tone: 'danger' })) { deleteForm(form.id); setDraft(null); toast.success('Form deleted'); } }}>Delete form</Button>}
+                ? <Button className="w-full" variant="ghost" icon={<EyeOff className="h-4 w-4" />} disabled={saving} onClick={() => { void save(false); }}>Unpublish</Button>
+                : <Button className="w-full" icon={<Send className="h-4 w-4" />} loading={saving} disabled={saving} onClick={() => { void save(true); }}>Save & publish</Button>}
+              {form && <Button className="w-full" variant="ghost" icon={<Trash2 className="h-4 w-4" />} disabled={saving} onClick={async () => {
+                if (!(await confirm({ title: 'Delete evaluation form?', message: `This also removes ${responses.length} response(s).`, confirmLabel: 'Delete', tone: 'danger' }))) return;
+                if (await deleteEvaluationRemote(form.id) !== true) { toast.error('Could not delete evaluation', 'The database did not confirm the deletion.'); return; }
+                deleteForm(form.id);
+                setDraft(null);
+                toast.success('Form deleted');
+              }}>Delete form</Button>}
               <p className="text-xs text-muted">Certificates for this event require a submitted evaluation when the form is published (configurable in Certificates).</p>
             </Card>
           </div>

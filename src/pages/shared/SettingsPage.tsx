@@ -84,14 +84,27 @@ export function ProfileCard() {
   const [f, setF] = useState({ name: me.name, phone: me.phone ?? '', department: me.department, bio: me.bio ?? '' });
   const [pw, setPw] = useState({ current: '', next: '' });
   const [err, setErr] = useState<Record<string, string>>({});
-  const save = () => {
+  const [savingProfile, setSavingProfile] = useState(false);
+  const save = async () => {
     const e: Record<string, string> = {};
     if (f.name.trim().length < 3) e.name = 'Enter your full name.';
     if (f.phone && !/^[0-9 +()-]{7,}$/.test(f.phone)) e.phone = 'Enter a valid phone number.';
     setErr(e);
     if (Object.keys(e).length) return;
-    updateUser(me.id, { name: f.name.trim(), phone: f.phone, department: f.department, bio: f.bio });
-    toast.success('Profile saved');
+    if (!me.authUserId) { toast.error('Profile is not linked to the database', 'Sign in again before saving.'); return; }
+    setSavingProfile(true);
+    try {
+      await backendRequest('/api/me', z.object({ id: z.string() }), {
+        method: 'PATCH',
+        body: JSON.stringify({ name: f.name.trim(), phone: f.phone || null, department: f.department, bio: f.bio }),
+      });
+      updateUser(me.id, { name: f.name.trim(), phone: f.phone, department: f.department, bio: f.bio });
+      toast.success('Profile saved');
+    } catch (error) {
+      toast.error('Could not save profile', error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      setSavingProfile(false);
+    }
   };
   const changePw = async () => {
     const errors: Record<string, string> = {};
@@ -122,10 +135,30 @@ export function ProfileCard() {
             <Avatar name={me.name} src={me.avatar} size={72} />
             <label className="absolute -bottom-1 -right-1 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border-2 border-surface bg-brand text-brand-ink focus-within:ring-4 focus-within:ring-lime/50" title="Upload photo">
               <Camera className="h-4 w-4" /><span className="sr-only">Upload profile photo</span>
-              <input type="file" accept="image/*" className="sr-only" onChange={async (e) => { const file = e.target.files?.[0]; if (!file) return; updateUser(me.id, { avatar: await compressImage(file, 240, 0.8) }); toast.success('Photo updated'); }} />
+              <input type="file" accept="image/*" className="sr-only" onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                try {
+                  if (!me.authUserId) throw new Error('Sign in again before saving profile changes.');
+                  const avatar = await compressImage(file, 240, 0.8);
+                  await backendRequest('/api/me', z.object({ id: z.string() }), { method: 'PATCH', body: JSON.stringify({ avatar }) });
+                  updateUser(me.id, { avatar });
+                  toast.success('Photo updated');
+                } catch (error) {
+                  toast.error('Could not update photo', error instanceof Error ? error.message : 'Please try again.');
+                }
+              }} />
             </label>
           </div>
-          <div className="min-w-0"><p className="truncate font-semibold">{me.email}</p>{me.studentId && <p className="text-sm text-muted">Student ID {me.studentId}</p>}{me.avatar && <button onClick={() => updateUser(me.id, { avatar: null })} className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-danger"><Trash2 className="h-3 w-3" />Remove photo</button>}</div>
+          <div className="min-w-0"><p className="truncate font-semibold">{me.email}</p>{me.studentId && <p className="text-sm text-muted">Student ID {me.studentId}</p>}{me.avatar && <button onClick={async () => {
+            try {
+              await backendRequest('/api/me', z.object({ id: z.string() }), { method: 'PATCH', body: JSON.stringify({ avatar: null }) });
+              updateUser(me.id, { avatar: null });
+              toast.success('Photo removed');
+            } catch (error) {
+              toast.error('Could not remove photo', error instanceof Error ? error.message : 'Please try again.');
+            }
+          }} className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-danger"><Trash2 className="h-3 w-3" />Remove photo</button>}</div>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Full name" htmlFor="pf-name" error={err.name}><Input id="pf-name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} invalid={!!err.name} /></Field>
@@ -133,7 +166,7 @@ export function ProfileCard() {
           <Field label="College / Office" htmlFor="pf-dept" className="sm:col-span-2"><Input id="pf-dept" value={f.department} onChange={(e) => setF({ ...f, department: e.target.value })} /></Field>
           <Field label="Short bio" htmlFor="pf-bio" className="sm:col-span-2"><Textarea id="pf-bio" value={f.bio} onChange={(e) => setF({ ...f, bio: e.target.value })} rows={3} /></Field>
         </div>
-        <Button icon={<Save className="h-4 w-4" />} onClick={save}>Save profile</Button>
+        <Button icon={<Save className="h-4 w-4" />} loading={savingProfile} disabled={savingProfile} onClick={() => { void save(); }}>Save profile</Button>
         <div className="divider pt-5">
           <p className="mb-3 text-sm font-semibold">Change password</p>
           <div className="grid gap-4 sm:grid-cols-2">

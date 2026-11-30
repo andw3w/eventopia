@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CalendarDays, Check, Clock, Crown, Hourglass, KeyRound, MapPin, ShieldAlert, Ticket, X } from 'lucide-react';
-import { EVENT_CATEGORIES, INTERESTS, TIER_LABEL } from '@/types';
+import { INTERESTS, TIER_LABEL } from '@/types';
 import type { CampusEvent, Invitation, Registration, User } from '@/types';
 import { useData } from '@/store/data';
 import type { InviteError, InviteLookup } from '@/store/workflow';
@@ -16,6 +16,7 @@ import { GuestShell, Ornament } from './GuestShell';
 import { BackendApiError, backendRequest } from '@/lib/backend';
 import { z } from 'zod';
 import { QR, passUrl } from '@/components/ui/QR';
+import { normalizeEventCategory } from '@/lib/eventCategories';
 
 const ease = [0.22, 1, 0.36, 1] as const;
 
@@ -30,7 +31,7 @@ const remoteRsvpSchema = z.object({
     id: z.string().uuid(),
     title: z.string(),
     description: z.string(),
-    category: z.enum(EVENT_CATEGORIES),
+    category: z.string().transform(normalizeEventCategory),
     poster: z.string().nullable(),
     date: z.string(),
     start_time: z.string(),

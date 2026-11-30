@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent as RPointerEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Armchair, Eraser, GripVertical, LayoutGrid, Plus, Search, Sparkles, Trash2, Users, Wand2, X } from 'lucide-react';
@@ -13,6 +13,8 @@ import { useMyEvents, defaultEventId, rsvpOf } from '@/lib/organizer';
 import { useReducedMotionPref } from '@/animations/MotionProvider';
 import { cn } from '@/lib/utils';
 import { EventSelect } from './EventSelect';
+import { useStaffRegistrations } from '@/hooks/useStaffData';
+import { assignSeatRemote, autoSeatRemote, clearSeatAssignmentsRemote, deleteSeatTableRemote, loadSeatTables, saveSeatTableRemote } from '@/lib/staffApi';
 
 /**
  * Seating — a visual floor plan. Drag confirmed guests onto tables (or use the "Seat at" menu — keyboard
@@ -25,16 +27,30 @@ export default function Seating() {
   const [sp, setSp] = useSearchParams();
   const eventId = sp.get('event') && mine.some((e) => e.id === sp.get('event')) ? sp.get('event')! : defaultEventId(mine, (e) => useData.getState().tables.some((t) => t.eventId === e.id));
   const event = mine.find((e) => e.id === eventId);
+  const { registrations: regs } = useStaffRegistrations(eventId ?? 'all', eventId ? [eventId] : []);
   const tables = useData((s) => s.tables).filter((t) => t.eventId === eventId);
-  const regs = useData((s) => s.registrations);
   const users = useData((s) => s.users);
-  const { addTable, updateTable, deleteTable, assignTable, autoSeat, clearSeating } = useData();
+  const { updateTable, deleteTable, assignTable, clearSeating } = useData();
   const reduced = useReducedMotionPref();
+  const [loadError, setLoadError] = useState(false);
   const [q, setQ] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
   const [dragReg, setDragReg] = useState<string | null>(null);
   const [overTable, setOverTable] = useState<string | null>(null);
   const floor = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!eventId) return;
+    let alive = true;
+    void loadSeatTables(eventId).then((remote) => {
+      if (!alive) return;
+      setLoadError(remote === null);
+      if (remote) useData.setState((state) => ({
+        tables: [...state.tables.filter((table) => table.eventId !== eventId), ...remote],
+      }));
+    });
+    return () => { alive = false; };
+  }, [eventId]);
 
   const confirmed = regs.filter((r) => r.eventId === eventId && r.status === 'approved' && rsvpOf(r) === 'accepted');
   const unseated = confirmed.filter((r) => !r.tableId || !tables.some((t) => t.id === r.tableId));
@@ -45,27 +61,47 @@ export default function Seating() {
   const capacity = tables.reduce((a, t) => a + t.seats, 0);
   const sel = tables.find((t) => t.id === selected);
 
-  const seat = (regId: string, tableId: string | null) => {
-    const res = assignTable(regId, tableId);
-    if (!res.ok) toast.error('Can’t seat there', res.reason);
+  const persistTable = async (id: string) => {
+    const table = useData.getState().tables.find((item) => item.id === id);
+    if (!table) return;
+    const saved = await saveSeatTableRemote(table);
+    if (!saved) { toast.error('Could not save table', 'The database did not confirm the change.'); return; }
+    useData.setState((state) => ({ tables: state.tables.map((item) => item.id === saved.id ? saved : item) }));
   };
-  const onAuto = () => {
+  const seat = async (regId: string, tableId: string | null) => {
+    if (await assignSeatRemote(regId, tableId) !== true) { toast.error('Could not update seating', 'The database did not confirm the assignment.'); return; }
+    const res = assignTable(regId, tableId);
+    if (!res.ok) toast.error('Seating changed remotely', res.reason);
+  };
+  const onAuto = async () => {
     if (!tables.length) return toast.info('Add a table first');
-    const n = autoSeat(eventId!, me.id);
-    n ? toast.success(`Seated ${n} guest${n > 1 ? 's' : ''}`, 'VIPs first, colleagues kept together.') : toast.info(unseated.length ? 'No free seats left' : 'Everyone already has a seat');
+    const result = await autoSeatRemote(eventId!);
+    if (!result) { toast.error('Could not auto-seat guests', 'The database did not confirm the seating changes.'); return; }
+    const assignments = new Map(result.assignments.map((item) => [item.registration_id, item.table_id]));
+    useData.setState((state) => ({
+      registrations: state.registrations.map((registration) => assignments.has(registration.id)
+        ? { ...registration, tableId: assignments.get(registration.id) }
+        : registration),
+    }));
+    result.assignments.length ? toast.success(`Seated ${result.assignments.length} guest${result.assignments.length > 1 ? 's' : ''}`, 'VIPs first, colleagues kept together.') : toast.info(unseated.length ? 'No free seats left' : 'Everyone already has a seat');
   };
   const onClear = async () => {
     if (!(await confirm({ title: 'Clear the seating plan?', message: 'Every guest is unseated. Tables stay where they are.', confirmLabel: 'Clear seats', tone: 'danger' }))) return;
+    const count = await clearSeatAssignmentsRemote(eventId!);
+    if (count === null || count === false) { toast.error('Could not clear seating', 'The database did not confirm the change.'); return; }
     clearSeating(eventId!, me.id); toast.success('Seating cleared');
   };
-  const onAdd = (shape: SeatTable['shape']) => {
+  const onAdd = async (shape: SeatTable['shape']) => {
     const n = tables.length;
-    const id = addTable(eventId!, { name: `Table ${n + 1}`, shape, seats: shape === 'long' ? 12 : 8, x: 15 + ((n * 23) % 72), y: 22 + Math.floor(n / 4) * 26 > 85 ? 50 : 22 + Math.floor(n / 4) * 26 });
-    setSelected(id);
+    const saved = await saveSeatTableRemote({ eventId: eventId!, name: `Table ${n + 1}`, shape, seats: shape === 'long' ? 12 : 8, x: 15 + ((n * 23) % 72), y: 22 + Math.floor(n / 4) * 26 > 85 ? 50 : 22 + Math.floor(n / 4) * 26 });
+    if (!saved) { toast.error('Could not add table', 'The database did not confirm the change.'); return; }
+    useData.setState((state) => ({ tables: [...state.tables, saved] }));
+    setSelected(saved.id);
   };
   const onDelete = async (t: SeatTable) => {
     const n = at(t).length;
     if (!(await confirm({ title: `Delete ${t.name}?`, message: n ? `${n} guest${n > 1 ? 's' : ''} will be unseated.` : 'This table is empty.', confirmLabel: 'Delete table', tone: 'danger' }))) return;
+    if (await deleteSeatTableRemote(eventId!, t.id) !== true) { toast.error('Could not delete table', 'The database did not confirm the deletion.'); return; }
     deleteTable(t.id); setSelected(null); toast.success(`${t.name} deleted`);
   };
 
@@ -84,7 +120,12 @@ export default function Seating() {
     const y = Math.max(9, Math.min(91, ((e.clientY - box.top) / box.height) * 100));
     updateTable(m.id, { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 });
   };
-  const onTablePointerUp = (t: SeatTable) => { const m = moveRef.current; moveRef.current = null; if (m && !m.moved) setSelected((s) => (s === t.id ? null : t.id)); };
+  const onTablePointerUp = (t: SeatTable) => {
+    const m = moveRef.current;
+    moveRef.current = null;
+    if (m?.moved) void persistTable(t.id);
+    else if (m) setSelected((s) => (s === t.id ? null : t.id));
+  };
 
   return (
     <div className="mx-auto max-w-[1400px]">
@@ -98,12 +139,13 @@ export default function Seating() {
         <EventSelect events={mine} value={eventId ?? ''} onChange={(v) => { setSp({ event: v }); setSelected(null); }} />
         {event && <p className="text-sm text-muted"><strong className="text-ink">{confirmed.length - unseated.length}</strong> of {confirmed.length} confirmed guests seated · <strong className="text-ink">{tables.length}</strong> tables · {capacity} seats</p>}
       </div>
+      {loadError && <p role="alert" className="mb-4 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning">Seating data could not be loaded from the database. Displayed assignments may be stale.</p>}
 
       {!event ? <EmptyState icon={Armchair} title="No events yet" message="Create an event to plan its seating." /> : (
         <div className="grid gap-4 lg:grid-cols-[300px_1fr]">
           {/* guest list */}
           <aside className="flex max-h-[680px] flex-col rounded-[22px] border border-ink/10 bg-surface/80 p-4" aria-labelledby="unseated-h"
-            onDragOver={(e) => { if (dragReg) e.preventDefault(); }} onDrop={(e) => { e.preventDefault(); if (dragReg) seat(dragReg, null); setDragReg(null); }}>
+            onDragOver={(e) => { if (dragReg) e.preventDefault(); }}             onDrop={(e) => { e.preventDefault(); if (dragReg) void seat(dragReg, null); setDragReg(null); }}>
             <h2 id="unseated-h" className="flex items-center gap-2 font-extrabold text-ink"><Users className="h-4 w-4 text-gold dark:text-champagne" aria-hidden />Unseated <span className="text-sm font-semibold text-muted">{unseated.length}</span></h2>
             <label className="relative mt-3">
               <span className="sr-only">Search unseated guests</span>
@@ -120,7 +162,7 @@ export default function Seating() {
                   <span className="min-w-0 flex-1"><span className="block truncate text-sm font-bold text-ink">{name(r)}{r.tier === 'vip' && <span className="ml-1.5 text-[0.62rem] font-extrabold text-gold-ink dark:text-champagne">VIP</span>}</span><span className="block truncate text-[0.72rem] text-muted">{org(r)}</span></span>
                   <label className="shrink-0">
                     <span className="sr-only">Seat {name(r)} at</span>
-                    <select className="h-8 max-w-[92px] rounded-lg border border-ink/15 bg-bg px-1.5 text-xs font-semibold text-ink transition hover:border-champagne/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-champagne/50 dark:[color-scheme:dark]" value="" onChange={(e) => e.target.value && seat(r.id, e.target.value)}>
+                    <select className="h-8 max-w-[92px] rounded-lg border border-ink/15 bg-bg px-1.5 text-xs font-semibold text-ink transition hover:border-champagne/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-champagne/50 dark:[color-scheme:dark]" value="" onChange={(e) => e.target.value && void seat(r.id, e.target.value)}>
                       <option value="">Seat…</option>
                       {tables.map((t) => <option key={t.id} value={t.id} disabled={at(t).length >= t.seats}>{t.name} ({at(t).length}/{t.seats})</option>)}
                     </select>
@@ -148,7 +190,7 @@ export default function Seating() {
                 return (
                   <motion.div key={t.id} layout={!reduced && !moveRef.current} className="absolute -translate-x-1/2 -translate-y-1/2" style={{ left: `${t.x}%`, top: `${t.y}%` }}
                     onDragOver={(e) => { if (dragReg) { e.preventDefault(); setOverTable(t.id); } }} onDragLeave={() => setOverTable((o) => (o === t.id ? null : o))}
-                    onDrop={(e) => { e.preventDefault(); if (dragReg) seat(dragReg, t.id); setDragReg(null); setOverTable(null); }}>
+                    onDrop={(e) => { e.preventDefault(); if (dragReg) void seat(dragReg, t.id); setDragReg(null); setOverTable(null); }}>
                     <button type="button" aria-label={`${t.name}: ${guests.length} of ${t.seats} seats taken. Press to edit.`} aria-pressed={isSel}
                       onPointerDown={(e) => onTablePointerDown(e, t)} onPointerMove={onTablePointerMove} onPointerUp={() => onTablePointerUp(t)}
                       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelected(isSel ? null : t.id); } }}
@@ -169,11 +211,11 @@ export default function Seating() {
               <motion.div initial={reduced ? false : { opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="mt-4 rounded-[22px] border border-champagne/30 bg-surface/90 p-5 backdrop-blur" role="region" aria-label={`${sel.name} details`}>
                 <div className="flex flex-wrap items-end gap-3">
                   <label className="flex-1"><span className="text-xs font-bold uppercase tracking-[0.12em] text-muted">Name</span>
-                    <input className="input mt-1 h-10 w-full" value={sel.name} onChange={(e) => updateTable(sel.id, { name: e.target.value.slice(0, 32) || 'Table' })} /></label>
+                    <input className="input mt-1 h-10 w-full" value={sel.name} onChange={(e) => updateTable(sel.id, { name: e.target.value.slice(0, 32) || 'Table' })} onBlur={() => { void persistTable(sel.id); }} /></label>
                   <label className="w-28"><span className="text-xs font-bold uppercase tracking-[0.12em] text-muted">Seats</span>
-                    <input className="input mt-1 h-10 w-full" type="number" min={Math.max(1, at(sel).length)} max={30} value={sel.seats} onChange={(e) => updateTable(sel.id, { seats: Math.max(at(sel).length, Number(e.target.value) || 1) })} /></label>
+                    <input className="input mt-1 h-10 w-full" type="number" min={Math.max(1, at(sel).length)} max={30} value={sel.seats} onChange={(e) => updateTable(sel.id, { seats: Math.max(at(sel).length, Number(e.target.value) || 1) })} onBlur={() => { void persistTable(sel.id); }} /></label>
                   <label className="w-32"><span className="text-xs font-bold uppercase tracking-[0.12em] text-muted">Shape</span>
-                    <select className="input mt-1 h-10 w-full" value={sel.shape} onChange={(e) => updateTable(sel.id, { shape: e.target.value as SeatTable['shape'] })}><option value="round">Round</option><option value="long">Long</option></select></label>
+                    <select className="input mt-1 h-10 w-full" value={sel.shape} onChange={(e) => { updateTable(sel.id, { shape: e.target.value as SeatTable['shape'] }); void persistTable(sel.id); }}><option value="round">Round</option><option value="long">Long</option></select></label>
                   <Button size="sm" variant="secondary" icon={<Trash2 className="h-4 w-4" />} onClick={() => onDelete(sel)}>Delete</Button>
                   <button type="button" onClick={() => setSelected(null)} className="flex h-10 w-10 items-center justify-center rounded-full text-muted hover:bg-ink/5 hover:text-ink" aria-label="Close table details"><X className="h-4 w-4" /></button>
                 </div>
@@ -183,7 +225,7 @@ export default function Seating() {
                     <li key={r.id} draggable onDragStart={(e) => { setDragReg(r.id); e.dataTransfer.setData('text/plain', r.id); }} onDragEnd={() => setDragReg(null)}
                       className="flex cursor-grab items-center gap-2 rounded-full border border-ink/10 bg-bg/40 py-1 pl-1 pr-1.5 text-sm">
                       <Avatar name={name(r)} size={24} /><span className="font-semibold text-ink">{name(r)}</span>
-                      <button type="button" onClick={() => seat(r.id, null)} className="flex h-6 w-6 items-center justify-center rounded-full text-muted hover:bg-danger/10 hover:text-danger" aria-label={`Unseat ${name(r)}`}><X className="h-3.5 w-3.5" /></button>
+                      <button type="button" onClick={() => { void seat(r.id, null); }} className="flex h-6 w-6 items-center justify-center rounded-full text-muted hover:bg-danger/10 hover:text-danger" aria-label={`Unseat ${name(r)}`}><X className="h-3.5 w-3.5" /></button>
                     </li>
                   ))}
                 </ul>

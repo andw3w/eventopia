@@ -17,6 +17,7 @@ import { useDevice } from '@/hooks/useMedia';
 import { eventPhase, eventStats } from '@/lib/selectors';
 import { confirm } from '@/store/confirm';
 import { toast } from '@/store/toast';
+import { deleteEventRemote, publishEvent } from '@/lib/staffApi';
 import { downloadText, toCSV, fmtDate } from '@/lib/utils';
 import { AnimatePresence } from 'framer-motion';
 import { MotionItem } from '@/components/animated/MotionList';
@@ -25,7 +26,7 @@ type StatusFilter = 'all' | 'upcoming' | 'completed' | 'draft' | 'cancelled';
 
 export default function EventsManage({ role }: { role: Role }) {
   const me = useCurrentUser()!;
-  const { events, registrations, venues, togglePublish, deleteEvent } = useData();
+  const { events, registrations, venues, updateEvent, deleteEvent } = useData();
   const { isMobile } = useDevice();
   const navigate = useNavigate();
   const [scope, setScope] = useState<'mine' | 'all'>(role === 'organizer' ? 'mine' : 'all');
@@ -61,8 +62,17 @@ export default function EventsManage({ role }: { role: Role }) {
 
   const remove = async (e: CampusEvent) => {
     if (!(await confirm({ title: `Delete “${e.title}”?`, message: 'Registrations, expenses, tasks and evaluations for this event will also be removed. Registered participants will be notified.', confirmLabel: 'Delete event', tone: 'danger' }))) return;
+    const deleted = await deleteEventRemote(e.id);
+    if (deleted !== true) { toast.error('Could not delete event', 'The database did not confirm the deletion. Check your connection and try again.'); return; }
     deleteEvent(e.id, me.id);
     toast.success('Event deleted');
+  };
+
+  const toggleRemote = async (e: CampusEvent) => {
+    const updated = await publishEvent(e.id);
+    if (!updated) { toast.error('Could not update event', 'The database did not confirm the status change.'); return; }
+    updateEvent(e.id, { status: updated.status }, me.id);
+    toast.success(updated.status === 'published' ? 'Event published' : 'Event unpublished', e.title);
   };
 
   const actions = (e: CampusEvent) => {
@@ -73,7 +83,7 @@ export default function EventsManage({ role }: { role: Role }) {
           { label: own ? 'Manage event' : 'View details', icon: Eye, onSelect: () => navigate(`${base}/events/${e.id}`) },
           ...(own ? [
             { label: 'Edit', icon: Pencil, onSelect: () => navigate(`${base}/events/${e.id}/edit`) },
-            { label: e.status === 'published' ? 'Unpublish' : 'Publish', icon: e.status === 'published' ? EyeOff : Eye, onSelect: () => { togglePublish(e.id, me.id); toast.success(e.status === 'published' ? 'Event unpublished' : 'Event published', e.title); }, disabled: e.status === 'cancelled' },
+            { label: e.status === 'published' ? 'Unpublish' : 'Publish', icon: e.status === 'published' ? EyeOff : Eye, onSelect: () => { void toggleRemote(e); }, disabled: e.status === 'cancelled' },
             { label: 'Delete', icon: Trash2, danger: true, onSelect: () => remove(e) },
           ] : []),
         ]} />

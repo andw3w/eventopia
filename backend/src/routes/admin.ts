@@ -308,7 +308,14 @@ adminRouter.patch(
         hero_subtitle: z.string().max(300).optional(),
         featured_event_ids: z.array(z.string().uuid()).optional(),
         disabled_categories: z
-          .array(z.enum(['Summit', 'Gala', 'Forum', 'Concert', 'Masterclass', 'Salon', 'Workshop', 'Retreat']))
+          .array(z.enum([
+            'Conferences & Conventions',
+            'Trade Shows & Exhibitions',
+            'Workshops & Training',
+            'Product Launches',
+            'Team-Building & Appreciation Events',
+            'Board, Shareholder & Networking Events',
+          ]))
           .optional(),
         policies: z.record(z.unknown()).optional(),
         integrations: z.array(z.record(z.unknown())).optional(),

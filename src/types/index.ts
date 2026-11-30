@@ -42,7 +42,14 @@ export interface User {
   lastActiveAt: string; // ISO
 }
 
-export const EVENT_CATEGORIES = ['Summit', 'Gala', 'Forum', 'Concert', 'Masterclass', 'Salon', 'Workshop', 'Retreat'] as const;
+export const EVENT_CATEGORIES = [
+  'Conferences & Conventions',
+  'Trade Shows & Exhibitions',
+  'Workshops & Training',
+  'Product Launches',
+  'Team-Building & Appreciation Events',
+  'Board, Shareholder & Networking Events',
+] as const;
 export type EventCategory = (typeof EVENT_CATEGORIES)[number];
 
 /** Interest pills for AI recommendations. */

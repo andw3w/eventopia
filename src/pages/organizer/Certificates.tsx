@@ -12,26 +12,45 @@ import { DataTable, type Column } from '@/components/ui/DataTable';
 import { EventPicker } from '@/components/event/EventPicker';
 import { CertificatePreview } from '@/components/event/CertificatePreview';
 import { downloadCertificate } from '@/lib/pdf';
-import { certDataFor, defaultTemplate, verifyCertificate } from '@/lib/certs';
+import { certDataFor, defaultTemplate } from '@/lib/certs';
 import { eventPhase, isEligibleForCertificate } from '@/lib/selectors';
 import { cn, fmtDate, sleep } from '@/lib/utils';
 import { toast } from '@/store/toast';
 import type { Registration } from '@/types';
 import { TabPanel } from '@/components/animated/TabPanel';
+import { useStaffRegistrations } from '@/hooks/useStaffData';
+import { loadCertificateTemplate, notifyCertificatesRemote, saveCertificateTemplateRemote, verifyCertificateRemote } from '@/lib/staffApi';
 
 export default function Certificates() {
   const me = useCurrentUser()!;
   const mine = useMyEvents().filter((e) => e.status === 'published');
   const state = useData();
-  const { certificateTemplates, registrations, users, saveCertificateTemplate, notifyCertificates } = state;
+  const { certificateTemplates, users, saveCertificateTemplate } = state;
   const [eventId, setEventId] = useEventParam(mine.find((e) => certificateTemplates.some((t) => t.eventId === e.id))?.id ?? mine[0]?.id, false, mine);
+  const { registrations } = useStaffRegistrations(eventId, [eventId]);
   const event = mine.find((e) => e.id === eventId);
   const saved = certificateTemplates.find((t) => t.eventId === eventId);
   const [tpl, setTpl] = useState<CertificateTemplate | null>(null);
   const [tab, setTab] = useState<'design' | 'recipients' | 'verify'>('design');
   const [busy, setBusy] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState(false);
 
   useEffect(() => { if (event) setTpl(saved ?? defaultTemplate(event.id, event.title, me.name)); }, [eventId, saved, event?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    let alive = true;
+    void loadCertificateTemplate(eventId).then((result) => {
+      if (!alive) return;
+      setLoadError(result === null || result === false);
+      if (!result) return;
+      useData.setState((current) => ({
+        certificateTemplates: [
+          ...current.certificateTemplates.filter((item) => item.eventId !== eventId),
+          ...(result.template ? [result.template] : []),
+        ],
+      }));
+    });
+    return () => { alive = false; };
+  }, [eventId]);
   const dirty = !!tpl && JSON.stringify(tpl) !== JSON.stringify(saved);
   const rows = useMemo(() => registrations.filter((r) => r.eventId === eventId && r.status === 'approved').map((r) => ({ r, el: isEligibleForCertificate(state, r) })), [registrations, eventId, state]);
   const eligible = rows.filter((x) => x.el.eligible);
@@ -39,8 +58,28 @@ export default function Certificates() {
   if (!event || !tpl) return <div><PageHeader title="Certificates" /><Card><EmptyState icon={Award} title="No published events" action={<ButtonLink to="/organizer/events">My events</ButtonLink>} /></Card></div>;
   const sample = certDataFor(state, rows[0]?.r ?? ({ id: 'preview', eventId: event.id, userId: '' } as Registration), tpl, rows[0] ? undefined : 'Juan Dela Cruz')!;
   const set = (p: Partial<CertificateTemplate>) => setTpl({ ...tpl, ...p });
-  const save = () => { if (!tpl.title.trim() || !tpl.body.trim()) return toast.error('Title and body are required'); saveCertificateTemplate(tpl, me.id); toast.success('Template saved'); };
-  const dl = async (r: Registration) => { if (dirty) save(); setBusy(r.id); const d = certDataFor(state, r, tpl); if (d) await downloadCertificate(d); setBusy(null); };
+  const save = async (): Promise<boolean> => {
+    if (!tpl.title.trim() || !tpl.body.trim()) { toast.error('Title and body are required'); return false; }
+    setBusy('template');
+    try {
+      if (await saveCertificateTemplateRemote(tpl) !== true) { toast.error('Could not save template', 'The database did not confirm the change.'); return false; }
+      saveCertificateTemplate(tpl, me.id);
+      toast.success('Template saved');
+      return true;
+    } finally {
+      setBusy((current) => current === 'template' ? null : current);
+    }
+  };
+  const dl = async (r: Registration) => {
+    if (dirty && !(await save())) return;
+    setBusy(r.id);
+    try {
+      const d = certDataFor(state, r, tpl);
+      if (d) await downloadCertificate(d);
+    } finally {
+      setBusy(null);
+    }
+  };
   const done = eventPhase(event) === 'completed';
 
   const columns: Column<(typeof rows)[number]>[] = [
@@ -58,6 +97,7 @@ export default function Certificates() {
         <EventPicker events={mine} value={eventId} onChange={setEventId} />
         <Tabs className="sm:ml-auto" value={tab} onChange={setTab} layoutId="cert-tab" items={[{ value: 'design', label: 'Design' }, { value: 'recipients', label: 'Recipients', count: eligible.length }, { value: 'verify', label: 'Verify' }]} />
       </div>
+      {loadError && <p role="alert" className="rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning">Certificate data could not be loaded from the database. Displayed template details may be stale.</p>}
 
       <TabPanel tabKey={tab}>
       {tab === 'design' && (
@@ -84,7 +124,7 @@ export default function Certificates() {
             </div>
             <Switch checked={tpl.requireEvaluation} onChange={(v) => set({ requireEvaluation: v })} label="Require evaluation" description="Participants must submit the event evaluation (if published) before downloading." />
             <div className="flex flex-wrap gap-2 pt-1">
-              <Button icon={<Save className="h-4 w-4" />} onClick={save} disabled={!dirty && !!saved}>{saved ? (dirty ? 'Save changes' : 'Saved') : 'Save template'}</Button>
+              <Button icon={<Save className="h-4 w-4" />} onClick={() => { void save(); }} disabled={busy !== null || (!dirty && !!saved)} loading={busy === 'template'}>{saved ? (dirty ? 'Save changes' : 'Saved') : 'Save template'}</Button>
               <Button variant="secondary" icon={<Download className="h-4 w-4" />} onClick={async () => { await downloadCertificate(sample); toast.success('Sample PDF downloaded'); }}>Sample PDF</Button>
             </div>
           </Card>
@@ -96,7 +136,16 @@ export default function Certificates() {
           <Card className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center">
             <div className="flex-1"><p className="font-semibold">{eligible.length} of {rows.length} approved participants are eligible</p><p className="text-sm text-muted">{done ? 'Release to notify eligible participants that their certificates are ready in their Event Passport.' : 'This event has not finished yet — eligibility updates as people check in and evaluate.'}</p></div>
             <Button variant="secondary" disabled={!eligible.length} loading={busy === 'all'} icon={<Download className="h-4 w-4" />} onClick={async () => { setBusy('all'); for (const x of eligible.slice(0, 5)) { const d = certDataFor(state, x.r, tpl); if (d) await downloadCertificate(d); await sleep(300); } setBusy(null); toast.success('Certificates downloaded', eligible.length > 5 ? 'First 5 saved (demo limit).' : undefined); }}>Download all</Button>
-            <Button disabled={!eligible.length || !saved} icon={<Send className="h-4 w-4" />} onClick={() => { const n = notifyCertificates(event.id, me.id); toast.success(`Released to ${n} participant(s)`, 'In-app notifications sent (simulated).'); }}>Release & notify</Button>
+            <Button disabled={!eligible.length || !saved || busy !== null} loading={busy === 'release'} icon={<Send className="h-4 w-4" />} onClick={async () => {
+              setBusy('release');
+              try {
+                const count = await notifyCertificatesRemote(event.id);
+                if (count === null || count === false) { toast.error('Could not release certificates', 'The database did not confirm the notification request.'); return; }
+                toast.success(`Released to ${count} participant(s)`, 'In-app notifications sent.');
+              } finally {
+                setBusy(null);
+              }
+            }}>Release & notify</Button>
           </Card>
           {!saved && <p className="text-sm text-warning">Save the template first to release certificates.</p>}
           <DataTable rows={rows} columns={columns} rowKey={(x) => x.r.id} initialSort={{ key: 's', dir: 'asc' }}
@@ -118,22 +167,32 @@ function Check({ ok }: { ok: boolean }) {
 }
 
 export function VerifyPanel() {
-  const state = useData();
   const [code, setCode] = useState('');
-  const [res, setRes] = useState<ReturnType<typeof verifyCertificate> | 'none' | null>(null);
+  const [res, setRes] = useState<Awaited<ReturnType<typeof verifyCertificateRemote>> | null>(null);
+  const [busy, setBusy] = useState(false);
   return (
     <Card className="mx-auto max-w-xl">
       <CardHeader icon={ShieldCheck} title="Verify a certificate" subtitle="Enter the CERT- code printed beside the QR on a certificate." />
-      <form className="flex gap-2 px-5 pb-5" onSubmit={(e) => { e.preventDefault(); setRes(verifyCertificate(state, code) ?? 'none'); }}>
+      <form className="flex gap-2 px-5 pb-5" onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        try {
+          const result = await verifyCertificateRemote(code);
+          if (result === null || result === false) { toast.error('Could not verify certificate', 'The database could not complete the request.'); return; }
+          setRes(result);
+        } finally {
+          setBusy(false);
+        }
+      }}>
         <Input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="CERT-XXXXXXX" className="font-mono" aria-label="Certificate code" />
-        <Button type="submit" icon={<Search className="h-4 w-4" />} disabled={!code.trim()}>Verify</Button>
+        <Button type="submit" icon={<Search className="h-4 w-4" />} disabled={busy || !code.trim()} loading={busy}>Verify</Button>
       </form>
       {res && (
-        <div className={cn('mx-5 mb-5 rounded-xl border p-4', res === 'none' ? 'border-danger/40 bg-danger/5' : 'border-success/40 bg-success/5')} role="status">
-          {res === 'none' ? <p className="flex items-center gap-2 text-sm font-semibold text-danger"><XCircle className="h-5 w-5" /> No matching certificate found in this demo's data.</p> : (
-            <div className="flex items-start gap-3"><CheckCircle2 className="h-6 w-6 shrink-0 text-success" /><div><p className="font-semibold">Valid sample certificate</p><p className="text-sm">{res.user?.name} — {res.event?.title}</p><p className="text-xs text-muted">{res.event && fmtDate(res.event.date, 'MMMM d, yyyy')} · checked in {res.reg.checkedInAt && fmtDate(res.reg.checkedInAt.slice(0, 10), 'MMM d')}</p></div></div>
+        <div className={cn('mx-5 mb-5 rounded-xl border p-4', res.valid ? 'border-success/40 bg-success/5' : 'border-danger/40 bg-danger/5')} role="status">
+          {!res.valid ? <p className="flex items-center gap-2 text-sm font-semibold text-danger"><XCircle className="h-5 w-5" /> No matching certificate found in the database.</p> : (
+            <div className="flex items-start gap-3"><CheckCircle2 className="h-6 w-6 shrink-0 text-success" /><div><p className="font-semibold">Valid certificate</p><p className="text-sm">{res.guest?.name} — {res.event?.title}</p><p className="text-xs text-muted">{res.event && fmtDate(res.event.date, 'MMMM d, yyyy')} · checked in {res.checked_in_at && fmtDate(res.checked_in_at.slice(0, 10), 'MMM d')}</p></div></div>
           )}
-          <p className="mt-2 text-xs text-muted">Verification is simulated against local browser data only.</p>
+          <p className="mt-2 text-xs text-muted">Verification checks attendance against the database.</p>
         </div>
       )}
     </Card>

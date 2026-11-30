@@ -11,6 +11,7 @@ import { Gauge } from '@/components/charts/StudioCharts';
 import { venueOccupancy } from '@/lib/studio';
 import { addDaysYMD, cn, fmtDate, fmtTime, timeRange, todayYMD } from '@/lib/utils';
 import { eventPhase } from '@/lib/selectors';
+import { useStaffRegistrations, useStaffSessionsForEvents } from '@/hooks/useStaffData';
 
 function Seats({ v, current, active }: { v: Venue; current: number; active: boolean }) {
   const p = v.plan!;
@@ -37,6 +38,9 @@ function Seats({ v, current, active }: { v: Venue; current: number; active: bool
 
 export default function FloorPlan({ role }: { role: Role }) {
   const s = useData();
+  const eventIds = s.events.map((event) => event.id);
+  const { error: registrationError } = useStaffRegistrations('all', eventIds);
+  const { error: sessionError } = useStaffSessionsForEvents(eventIds);
   const [sp, setSp] = useSearchParams();
   const occ = useMemo(() => venueOccupancy(s), [s]);
   const rooms = occ.filter((o) => o.venue.plan);
@@ -59,6 +63,7 @@ export default function FloorPlan({ role }: { role: Role }) {
     <div>
       <PageHeader eyebrow="Intelligence" title="Venue & Floor Plan" description="Aurelia House at a glance. Seats fill in champagne as guests arrive — select a room for occupancy, seating, AV and its schedule."
         actions={<Link to={`${base}/bookings`} className={buttonClass('secondary')}><Building2 className="h-4 w-4" />Bookings & conflicts</Link>} />
+      {(registrationError || sessionError) && <p role="alert" className="mb-4 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning">Some occupancy or schedule data could not be loaded from the database.</p>}
 
       <div className="grid grid-cols-12 gap-4 md:gap-6">
         <div className="col-span-12 xl:col-span-8">

@@ -75,7 +75,7 @@ export function EventWizard({ initial, organizer, onSubmit, submitting, onCancel
     const date = initial?.date ?? addDaysYMD(todayYMD(), 21);
     const plan = Object.fromEntries(EXPENSE_CATEGORIES.map((c) => [c, initial?.budgetPlan?.[c] ?? (initial ? 0 : Math.round(24000 * SPLIT[c]))])) as Record<ExpenseCategory, number>;
     return {
-      title: initial?.title ?? '', tagline: initial?.tagline ?? '', description: initial?.description ?? '', category: initial?.category ?? 'Summit', tags: initial?.tags ?? [], poster: initial?.poster ?? null,
+      title: initial?.title ?? '', tagline: initial?.tagline ?? '', description: initial?.description ?? '', category: initial?.category ?? EVENT_CATEGORIES[0], tags: initial?.tags ?? [], poster: initial?.poster ?? null,
       date, days: initial?.days ?? 1, startTime: initial?.startTime ?? '09:00', endTime: initial?.endTime ?? '17:00', venueId: initial?.venueId ?? '', registrationDeadline: initial?.registrationDeadline ?? addDaysYMD(date, -2),
       maxParticipants: initial?.maxParticipants ?? 120, vipSeats: initial?.vipSeats ?? 20, priceGeneral: initial?.prices?.general ?? 180, priceVip: initial?.prices?.vip ?? 450, plan, requirements: initial?.requirements ?? [],
       access: initial?.access ?? 'application',
@@ -156,7 +156,7 @@ export function EventWizard({ initial, organizer, onSubmit, submitting, onCancel
             <motion.div key={step} custom={dir} variants={slide} initial="wizIn" animate="wizShow" exit="wizOut" transition={{ duration: 0.28, ease: [0.2, 0, 0, 1] }} className="space-y-5">
               {step === 0 && (
                 <>
-                  <Field label="Event title" required error={showErr('title')}><Input value={d.title} onChange={(e) => set('title', e.target.value)} placeholder="e.g. The Conservatory Design Summit" invalid={!!showErr('title')} autoFocus /></Field>
+                  <Field label="Event title" required error={showErr('title')}><Input value={d.title} onChange={(e) => set('title', e.target.value)} placeholder="e.g. Annual Leadership Conference" invalid={!!showErr('title')} autoFocus /></Field>
                   <Field label="Tagline" hint="One elegant line for the card and pass."><Input value={d.tagline} maxLength={90} onChange={(e) => set('tagline', e.target.value)} placeholder="Where craft meets the future" /></Field>
                   <Field label="Format">
                     <div className="flex flex-wrap gap-2">{EVENT_CATEGORIES.filter((c) => !hiddenCats.includes(c) || d.category === c).map((c) => <button key={c} type="button" onClick={() => set('category', c)} aria-pressed={d.category === c} className={cn('h-10 rounded-full border px-4 text-sm font-medium transition-colors', d.category === c ? 'border-forest bg-forest text-ivory dark:border-champagne dark:bg-champagne dark:text-forest' : 'border-sage/50 hover:border-champagne')}>{c}</button>)}</div>

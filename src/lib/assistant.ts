@@ -29,28 +29,31 @@ export interface RecCard {
 export interface Reply { text: string; ctx: Ctx; intents: Intent[]; cards: RecCard[]; followUps: string[] }
 
 export const SCENARIOS: Record<Scenario, { label: string; pax: number; hours: number; budget: number; types: Venue['type'][]; facilities: string[]; days: number[]; start: string; category: EventCategory; split: Partial<Record<ExpenseCategory, number>> }> = {
-  wedding: { label: 'Gala / private celebration', pax: 150, hours: 5, budget: 90000, types: ['Atrium', 'Mezzanine'], facilities: ['Banquet kitchen', 'Champagne bar', 'Festoon lighting', 'Acoustic piano', 'Wireless PA', 'Retractable glass roof'], days: [5, 6], start: '18:30', category: 'Gala',
+  wedding: { label: 'Team-building / appreciation event', pax: 150, hours: 5, budget: 90000, types: ['Atrium', 'Mezzanine'], facilities: ['Banquet kitchen', 'Champagne bar', 'Festoon lighting', 'Acoustic piano', 'Wireless PA', 'Retractable glass roof'], days: [5, 6], start: '18:30', category: 'Team-Building & Appreciation Events',
     split: { Catering: 0.44, Venue: 0.22, 'Production/AV': 0.14, Speakers: 0.1, Marketing: 0.1 } },
-  seminar: { label: 'Salon / talk', pax: 70, hours: 3, budget: 15000, types: ['Mezzanine', 'Pavilion'], facilities: ['Discreet PA', 'Wireless mics ×8', 'LED wall', 'Ceiling speakers', 'Acoustic piano'], days: [2, 3, 4], start: '18:00', category: 'Salon',
+  seminar: { label: 'Board / shareholder / networking event', pax: 70, hours: 3, budget: 15000, types: ['Mezzanine', 'Pavilion'], facilities: ['Discreet PA', 'Wireless mics ×8', 'LED wall', 'Ceiling speakers', 'Acoustic piano'], days: [2, 3, 4], start: '18:00', category: 'Board, Shareholder & Networking Events',
     split: { Venue: 0.28, Catering: 0.3, Speakers: 0.22, 'Production/AV': 0.1, Marketing: 0.1 } },
-  sports: { label: 'Masterclass / workshop', pax: 40, hours: 5, budget: 14000, types: ['Pavilion', 'Atrium'], facilities: ['Breakout dividers', 'Garden terrace access', 'Banquet kitchen', 'LED wall'], days: [6, 0], start: '10:00', category: 'Masterclass',
+  sports: { label: 'Workshop / training event', pax: 40, hours: 5, budget: 14000, types: ['Pavilion', 'Atrium'], facilities: ['Breakout dividers', 'Garden terrace access', 'Banquet kitchen', 'LED wall'], days: [6, 0], start: '10:00', category: 'Workshops & Training',
     split: { Venue: 0.3, Speakers: 0.3, Catering: 0.2, 'Production/AV': 0.08, Marketing: 0.12 } },
-  conference: { label: 'Summit / forum', pax: 200, hours: 8, budget: 160000, types: ['Hall', 'Pavilion'], facilities: ['Line-array sound', 'Dual 4K projection', 'Livestream kit', 'Simultaneous interpretation', 'Stage lighting rig'], days: [3, 4], start: '09:00', category: 'Summit',
+  conference: { label: 'Conference / convention', pax: 200, hours: 8, budget: 160000, types: ['Hall', 'Pavilion'], facilities: ['Line-array sound', 'Dual 4K projection', 'Livestream kit', 'Simultaneous interpretation', 'Stage lighting rig'], days: [3, 4], start: '09:00', category: 'Conferences & Conventions',
     split: { Venue: 0.26, Catering: 0.2, 'Production/AV': 0.18, Speakers: 0.26, Marketing: 0.1 } },
 };
 
 export const scenarioFromCategory = (c: EventCategory): Scenario =>
-  c === 'Masterclass' || c === 'Workshop' || c === 'Retreat' ? 'sports' : c === 'Summit' || c === 'Forum' ? 'conference' : c === 'Gala' || c === 'Concert' ? 'wedding' : 'seminar';
+  c === 'Workshops & Training' ? 'sports'
+    : c === 'Team-Building & Appreciation Events' ? 'wedding'
+      : c === 'Board, Shareholder & Networking Events' ? 'seminar'
+        : 'conference';
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 export function parse(text: string, prev?: Ctx): { ctx: Ctx; intents: Intent[]; scenarioExplicit: boolean } {
   const t = text.toLowerCase();
   let scenario: Scenario | null = null;
-  if (/wedding|gala|dinner|reception|bridal|celebration|concert/.test(t)) scenario = 'wedding';
-  else if (/masterclass|workshop|atelier|class|retreat|hands.?on/.test(t)) scenario = 'sports';
-  else if (/conference|congress|summit|convention|symposium|forum/.test(t)) scenario = 'conference';
-  else if (/seminar|salon|talk|lecture|breakfast|panel|webinar/.test(t)) scenario = 'seminar';
+  if (/team.?build|appreciation|dinner|reception|celebration/.test(t)) scenario = 'wedding';
+  else if (/workshop|training|atelier|class|hands.?on/.test(t)) scenario = 'sports';
+  else if (/conference|congress|convention|symposium|trade show|exhibition|product launch/.test(t)) scenario = 'conference';
+  else if (/board|shareholder|networking|seminar|talk|lecture|breakfast|panel|webinar/.test(t)) scenario = 'seminar';
   const sc = scenario ?? prev?.scenario ?? 'seminar';
   const def = SCENARIOS[sc];
 
@@ -186,22 +189,22 @@ export function budgetCards(ctx: Ctx): RecCard[] {
 
 const PLANS: Record<Scenario, { phase: string; daysBefore: number; share: number; tasks: [string, 'low' | 'medium' | 'high'][]; why: string }[]> = {
   wedding: [
-    { phase: 'Book & budget', daysBefore: 90, share: 0.35, why: 'Chapels and receptions on Saturdays book out early.', tasks: [['Reserve chapel and reception venue', 'high'], ['Set budget with families', 'high'], ['Shortlist caterers and request tastings', 'medium']] },
-    { phase: 'Suppliers & invites', daysBefore: 45, share: 0.4, why: 'Locks in suppliers and gives guests a month to RSVP.', tasks: [['Send invitations with QR RSVP', 'high'], ['Confirm florist, photo & video', 'medium'], ['Arrange guest transportation', 'low']] },
-    { phase: 'Final details', daysBefore: 10, share: 0.2, why: 'Confirms headcount for catering and seating.', tasks: [['Finalize seating plan', 'medium'], ['Confirm final headcount with caterer', 'high'], ['Rehearsal with officiant', 'medium']] },
-    { phase: 'Wedding day', daysBefore: 0, share: 0.05, why: 'A coordinator keeps the program on time.', tasks: [['Brief day-of coordinator and ushers', 'high'], ['Set up QR guest check-in', 'low']] },
+    { phase: 'Plan & budget', daysBefore: 60, share: 0.35, why: 'Early planning gives teams time to align goals and confirm the right venue.', tasks: [['Set event goals and budget', 'high'], ['Reserve the venue and catering', 'high'], ['Plan team activities and recognition', 'medium']] },
+    { phase: 'People & program', daysBefore: 30, share: 0.4, why: 'Share the details early so employees can plan to attend.', tasks: [['Send invitations and collect RSVPs', 'high'], ['Confirm hosts and facilitators', 'medium'], ['Arrange accessibility and transport', 'low']] },
+    { phase: 'Final details', daysBefore: 10, share: 0.2, why: 'Confirms headcount for catering and seating.', tasks: [['Finalize seating plan', 'medium'], ['Confirm final headcount with caterer', 'high'], ['Confirm facilitator and event flow', 'medium']] },
+    { phase: 'Event day', daysBefore: 0, share: 0.05, why: 'A coordinator keeps the program welcoming and on schedule.', tasks: [['Brief the event team and facilitators', 'high'], ['Set up QR guest check-in', 'low']] },
   ],
   seminar: [
-    { phase: 'Concept & speakers', daysBefore: 30, share: 0.3, why: 'Speakers need lead time; venue requests need approval.', tasks: [['Confirm speakers and topics', 'high'], ['Request venue reservation', 'high'], ['Draft program flow', 'medium']] },
-    { phase: 'Promotion', daysBefore: 14, share: 0.25, why: 'Two weeks of promotion drives registrations.', tasks: [['Publish event on Eventopia', 'high'], ['Post on college pages and group chats', 'medium'], ['Prepare certificates template', 'low']] },
-    { phase: 'Logistics', daysBefore: 3, share: 0.35, why: 'Locks in snacks and tech based on approved count.', tasks: [['Order snacks for approved count', 'medium'], ['Tech check: mics, projector, slides', 'high'], ['Print attendance backup list', 'low']] },
-    { phase: 'Event day & after', daysBefore: 0, share: 0.1, why: 'Feedback is freshest the same day.', tasks: [['Run QR check-in at the door', 'high'], ['Publish evaluation form', 'medium'], ['Release certificates', 'medium']] },
+    { phase: 'Agenda & stakeholders', daysBefore: 30, share: 0.3, why: 'Confirm participants and goals early so the meeting has a clear outcome.', tasks: [['Confirm board members and key guests', 'high'], ['Reserve the venue and required AV', 'high'], ['Draft the agenda and discussion topics', 'medium']] },
+    { phase: 'Outreach', daysBefore: 14, share: 0.25, why: 'Timely outreach helps guests confirm and prepare.', tasks: [['Send invitations and collect RSVPs', 'high'], ['Share briefing materials', 'medium'], ['Confirm speakers and facilitators', 'low']] },
+    { phase: 'Logistics', daysBefore: 3, share: 0.35, why: 'Finalize the room, catering, and materials against the confirmed guest count.', tasks: [['Confirm catering and seating', 'medium'], ['Test microphones and presentation equipment', 'high'], ['Prepare attendee materials', 'low']] },
+    { phase: 'Event day & follow-up', daysBefore: 0, share: 0.1, why: 'Capture decisions and feedback while they are fresh.', tasks: [['Run QR check-in at the door', 'high'], ['Record decisions and next steps', 'medium'], ['Share meeting notes with attendees', 'medium']] },
   ],
   sports: [
-    { phase: 'Rules & venue', daysBefore: 45, share: 0.25, why: 'Gym and quad slots are contested during intramurals season.', tasks: [['Reserve gym/quad and backup dates', 'high'], ['Publish rules and eligibility', 'high'], ['Recruit referees and marshals', 'medium']] },
-    { phase: 'Teams & safety', daysBefore: 21, share: 0.3, why: 'Medical standby and waivers are mandatory for contact sports.', tasks: [['Collect team rosters and waivers', 'high'], ['Book medical standby team', 'high'], ['Order medals and trophies', 'medium']] },
-    { phase: 'Equipment & bracket', daysBefore: 5, share: 0.35, why: 'Brackets depend on final team count.', tasks: [['Finalize brackets and schedule', 'high'], ['Inspect equipment and scoreboard', 'medium'], ['Arrange hydration stations', 'medium']] },
-    { phase: 'Game day', daysBefore: 0, share: 0.1, why: 'Smooth ingress keeps games on schedule.', tasks: [['QR check-in for athletes', 'high'], ['Post live results', 'low']] },
+    { phase: 'Learning goals & venue', daysBefore: 45, share: 0.25, why: 'Give facilitators time to prepare and secure a room suited to the session.', tasks: [['Define learning objectives', 'high'], ['Reserve a training room and breakout space', 'high'], ['Confirm facilitators and materials', 'medium']] },
+    { phase: 'Registration & preparation', daysBefore: 21, share: 0.3, why: 'Collect participant needs and prepare relevant materials.', tasks: [['Open registration and collect RSVPs', 'high'], ['Prepare exercises and handouts', 'high'], ['Confirm accessibility requirements', 'medium']] },
+    { phase: 'Equipment & agenda', daysBefore: 5, share: 0.35, why: 'A final check keeps the session focused and interactive.', tasks: [['Finalize agenda and activities', 'high'], ['Test equipment and presentation materials', 'medium'], ['Confirm catering and room setup', 'medium']] },
+    { phase: 'Training day', daysBefore: 0, share: 0.1, why: 'Make check-in easy and leave time for questions.', tasks: [['Run QR check-in for attendees', 'high'], ['Collect participant feedback', 'low']] },
   ],
   conference: [
     { phase: 'Program & partners', daysBefore: 75, share: 0.3, why: 'Keynotes and sponsors commit months ahead.', tasks: [['Secure keynote speakers', 'high'], ['Reserve auditorium and breakout rooms', 'high'], ['Open call for papers/presenters', 'medium']] },
@@ -227,9 +230,9 @@ export function planCards(ctx: Ctx): RecCard[] {
 }
 
 const RUN_OF_SHOW: Record<Scenario, [string, string][]> = {
-  wedding: [['15:00', 'Guest arrival & QR check-in'], ['15:30', 'Ceremony at the chapel'], ['16:30', 'Photos & cocktail hour'], ['18:00', 'Reception program & dinner'], ['20:00', 'Dancing / send-off']],
-  seminar: [['13:00', 'Registration & QR check-in'], ['13:30', 'Opening & invocation'], ['13:45', 'Talk 1'], ['14:45', 'Break & snacks'], ['15:00', 'Talk 2 + open forum'], ['16:30', 'Evaluation & certificates']],
-  sports: [['07:00', 'Athlete check-in & warm-up'], ['08:00', 'Opening parade'], ['09:00', 'Eliminations'], ['12:00', 'Lunch break'], ['13:00', 'Semifinals'], ['15:00', 'Finals & awarding']],
+  wedding: [['09:00', 'Guest arrival & QR check-in'], ['09:30', 'Welcome and event goals'], ['10:00', 'Team activity or recognition program'], ['12:00', 'Lunch and networking'], ['13:00', 'Closing remarks']],
+  seminar: [['09:00', 'Guest arrival & QR check-in'], ['09:30', 'Welcome and agenda'], ['10:00', 'Board discussion or keynote'], ['12:00', 'Lunch and networking'], ['13:00', 'Decisions, next steps, and close']],
+  sports: [['09:00', 'Participant arrival & QR check-in'], ['09:30', 'Welcome and learning objectives'], ['10:00', 'Training session'], ['12:00', 'Lunch break'], ['13:00', 'Hands-on practice and questions'], ['15:00', 'Feedback and close']],
   conference: [['08:00', 'Delegate registration'], ['09:00', 'Opening & keynote'], ['10:30', 'Plenary panel'], ['12:00', 'Lunch & exhibits'], ['13:30', 'Breakout sessions'], ['16:00', 'Synthesis & closing']],
 };
 

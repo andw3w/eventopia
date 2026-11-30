@@ -17,6 +17,7 @@ import { createWorkflowActions, isConfirmed, type WorkflowActions } from './work
 import { renderTemplate } from '@/lib/mail';
 import { referenceCode } from '@/lib/crypto';
 import { isEligibleForCertificate } from '@/lib/selectors';
+import { normalizeEventCategory } from '@/lib/eventCategories';
 import { parseTicketPayload } from '@/components/ui/QR';
 
 export type ScanResult =
@@ -612,9 +613,19 @@ export const useData = create<DataState>()(
       }) as unknown as DataState,
       // Prior versions contain sample records; start clean rather than carrying them into the workspace.
       migrate: () => buildSeed() as unknown as DataState,
-      merge: (persisted, current) => (isValidSnapshot(persisted)
-        ? { ...current, ...persisted, users: persisted.users.map(withoutLegacyCredentials) }
-        : current),
+      merge: (persisted, current) => {
+        if (!isValidSnapshot(persisted)) return current;
+        return {
+          ...current,
+          ...persisted,
+          events: persisted.events.map((event) => ({ ...event, category: normalizeEventCategory(event.category) })),
+          platform: persisted.platform.map((settings) => ({
+            ...settings,
+            disabledCategories: (settings.disabledCategories ?? []).map(normalizeEventCategory),
+          })),
+          users: persisted.users.map(withoutLegacyCredentials),
+        };
+      },
     },
   ),
 );

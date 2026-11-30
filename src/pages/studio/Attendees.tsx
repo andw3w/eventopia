@@ -6,7 +6,6 @@ import { ArrowDownUp, Check, CheckCircle2, Download, Mail, Plus, ScanLine, Undo2
 import type { Registration, Role, TicketTier } from '@/types';
 import { TICKET_TIERS, TIER_LABEL, TIER_SHORT } from '@/types';
 import { useData } from '@/store/data';
-import { useCurrentUser } from '@/store/session';
 import { PageHeader, EmptyState, Avatar } from '@/components/ui/Misc';
 import { Button } from '@/components/ui/Button';
 import { Checkbox, Field, Input, SearchInput, Select } from '@/components/ui/Field';
@@ -19,6 +18,8 @@ import { toast } from '@/store/toast';
 import { t } from '@/animations/transitions';
 import { sortByDate, isUpcoming } from '@/lib/selectors';
 import { SwitchPill } from '@/components/motion/SwitchPill';
+import { useStaffRegistrations } from '@/hooks/useStaffData';
+import { bulkDecide as bulkDecideRemote, checkIn as checkInRemote, decideRegistration as decideRegistrationRemote, manualRegister as manualRegisterRemote, undoCheckIn as undoCheckInRemote } from '@/lib/staffApi';
 
 type Filter = 'all' | 'checked' | 'confirmed' | 'pending' | 'vip';
 const FILTERS: { v: Filter; label: string }[] = [
@@ -29,11 +30,11 @@ type Sort = 'recent' | 'name' | 'tier' | 'status' | 'checkin';
 export { TierBadge };
 
 export default function Attendees({ role }: { role: Role }) {
-  const me = useCurrentUser()!;
-  const { registrations, users, bulkDecide, bulkCheckIn, undoCheckIn } = useData();
+  const { registrations, users } = useData();
   const events = useScopeEvents(role);
   const [sp, setSp] = useSearchParams();
   const eventId = sp.get('event') && events.some((e) => e.id === sp.get('event')) ? sp.get('event')! : 'all';
+  const { refresh, error: registrationsError } = useStaffRegistrations(eventId, events.map((event) => event.id));
   const filter = (sp.get('f') as Filter) || 'all';
   const [q, setQ] = useState(sp.get('q') ?? '');
   const [sort, setSort] = useState<Sort>('recent');
@@ -82,9 +83,47 @@ export default function Attendees({ role }: { role: Role }) {
     toast.success('CSV exported', `${list.length} attendee${list.length === 1 ? '' : 's'}`);
   };
 
-  const approve = () => { const n = bulkDecide(selRegs.filter((r) => r.status === 'pending').map((r) => r.id), 'approved', me.id); toast.success(`${n} approved`, n ? 'Passes issued and attendees notified.' : 'Nothing pending in the selection.'); setSel(new Set()); };
-  const reject = () => { const n = bulkDecide(selRegs.filter((r) => r.status === 'pending').map((r) => r.id), 'rejected', me.id); toast.info(`${n} declined`); setSel(new Set()); };
-  const checkIn = () => { const n = bulkCheckIn(selRegs.map((r) => r.id), me.id); toast.success(`${n} checked in`, n < selRegs.length ? 'Pending or already-arrived guests were skipped.' : undefined); setSel(new Set()); };
+  const decideOne = async (id: string, status: 'approved' | 'rejected', name?: string) => {
+    if (await decideRegistrationRemote(id, status) !== true) { toast.error('Could not update attendee', 'The database did not confirm the decision.'); return; }
+    refresh();
+    toast.success(status === 'approved' ? 'Approved' : 'Declined', name);
+  };
+  const checkInOne = async (id: string, name?: string) => {
+    const result = await checkInRemote(id, 'manual');
+    if (!result) { toast.error('Could not check in attendee', 'The database did not confirm the check-in.'); return; }
+    if (result.status !== 'success') { toast.info('Check-in not completed', result.status === 'invalid' ? result.message : result.status); return; }
+    refresh();
+    toast.success('Checked in', name);
+  };
+  const undoOne = async (id: string, name?: string) => {
+    if (await undoCheckInRemote(id) !== true) { toast.error('Could not undo check-in', 'The database did not confirm the change.'); return; }
+    refresh();
+    toast.info('Checked out', name);
+  };
+  const approve = async () => {
+    const ids = selRegs.filter((r) => r.status === 'pending').map((r) => r.id);
+    const count = await bulkDecideRemote(ids, 'approved');
+    if (count === null) toast.error('Could not approve attendees', 'The database could not complete the request.');
+    else { refresh(); toast.success(`${count} approved`, count ? 'Passes issued and attendees notified.' : 'Nothing pending in the selection.'); }
+    setSel(new Set());
+  };
+  const reject = async () => {
+    const ids = selRegs.filter((r) => r.status === 'pending').map((r) => r.id);
+    const count = await bulkDecideRemote(ids, 'rejected');
+    if (count === null) toast.error('Could not decline attendees', 'The database could not complete the request.');
+    else { refresh(); toast.info(`${count} declined`); }
+    setSel(new Set());
+  };
+  const checkIn = async () => {
+    const results = await Promise.all(selRegs.map((r) => checkInRemote(r.id, 'manual')));
+    if (results.some((result) => result === null)) toast.error('Could not check in all attendees', 'Some database requests failed.');
+    else {
+      const count = results.filter((result) => result?.status === 'success').length;
+      refresh();
+      toast.success(`${count} checked in`, count < selRegs.length ? 'Pending or already-arrived guests were skipped.' : undefined);
+    }
+    setSel(new Set());
+  };
 
   return (
     <div>
@@ -107,6 +146,7 @@ export default function Attendees({ role }: { role: Role }) {
           </Select>
         </label>
       </div>
+      {registrationsError && <p role="alert" className="mb-4 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning">Attendee data could not be fully loaded from the database. Some displayed records may be cached.</p>}
 
       <div className="no-scrollbar mb-4 flex gap-2 overflow-x-auto" role="tablist" aria-label="Filter attendees">
         {FILTERS.map((f) => (
@@ -172,13 +212,13 @@ export default function Attendees({ role }: { role: Role }) {
                         <td className="px-3 py-2.5">
                           {r.checkedInAt ? (
                             <span className="flex items-center gap-2"><span className="flex items-center gap-1 text-xs font-semibold text-success"><CheckCircle2 className="h-4 w-4" />{relTime(r.checkedInAt)}</span>
-                              <button onClick={() => { undoCheckIn(r.id, me.id); toast.info('Checked out', u?.name); }} className="press rounded-md p-1.5 text-muted hover:bg-surface2 hover:text-ink" aria-label={`Check out ${u?.name}`} title="Check out"><Undo2 className="h-3.5 w-3.5" /></button></span>
+                              <button onClick={() => { void undoOne(r.id, u?.name); }} className="press rounded-md p-1.5 text-muted hover:bg-surface2 hover:text-ink" aria-label={`Check out ${u?.name}`} title="Check out"><Undo2 className="h-3.5 w-3.5" /></button></span>
                           ) : r.status === 'approved' ? (
-                            <button onClick={() => { bulkCheckIn([r.id], me.id); toast.success('Checked in', u?.name); }} className="press flex h-8 items-center gap-1 rounded-lg border border-sage/50 px-2.5 text-xs font-semibold hover:border-champagne hover:bg-champagne/10"><ScanLine className="h-3.5 w-3.5" />Check in</button>
+                            <button onClick={() => { void checkInOne(r.id, u?.name); }} className="press flex h-8 items-center gap-1 rounded-lg border border-sage/50 px-2.5 text-xs font-semibold hover:border-champagne hover:bg-champagne/10"><ScanLine className="h-3.5 w-3.5" />Check in</button>
                           ) : r.status === 'pending' ? (
                             <span className="flex gap-1">
-                              <button onClick={() => { bulkDecide([r.id], 'approved', me.id); toast.success('Approved', `${u?.name} · pass issued`); }} className="press flex h-8 items-center gap-1 rounded-lg bg-forest px-2.5 text-xs font-semibold text-ivory dark:bg-champagne dark:text-forest" aria-label={`Approve ${u?.name}`}><Check className="h-3.5 w-3.5" />Approve</button>
-                              <button onClick={() => { bulkDecide([r.id], 'rejected', me.id); toast.info('Declined', u?.name); }} className="press flex h-8 w-8 items-center justify-center rounded-lg border border-sage/50 text-muted hover:text-danger" aria-label={`Decline ${u?.name}`}><X className="h-3.5 w-3.5" /></button>
+                              <button onClick={() => { void decideOne(r.id, 'approved', u?.name); }} className="press flex h-8 items-center gap-1 rounded-lg bg-forest px-2.5 text-xs font-semibold text-ivory dark:bg-champagne dark:text-forest" aria-label={`Approve ${u?.name}`}><Check className="h-3.5 w-3.5" />Approve</button>
+                              <button onClick={() => { void decideOne(r.id, 'rejected', u?.name); }} className="press flex h-8 w-8 items-center justify-center rounded-lg border border-sage/50 text-muted hover:text-danger" aria-label={`Decline ${u?.name}`}><X className="h-3.5 w-3.5" /></button>
                             </span>
                           ) : <span className="text-xs text-muted">—</span>}
                         </td>
@@ -206,8 +246,8 @@ export default function Attendees({ role }: { role: Role }) {
                       <span className="mt-1 flex flex-wrap gap-1.5"><TierBadge tier={r.tier} /><StatusBadge status={r.status} />{r.checkedInAt && <span className="text-[0.68rem] font-semibold text-success">In · {relTime(r.checkedInAt)}</span>}</span>
                     </span>
                   </button>
-                  {r.status === 'approved' && !r.checkedInAt && <button onClick={() => { bulkCheckIn([r.id], me.id); toast.success('Checked in', u?.name); }} className="press flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-sage/50" aria-label={`Check in ${u?.name}`}><ScanLine className="h-4 w-4" /></button>}
-                  {r.status === 'pending' && <button onClick={() => { bulkDecide([r.id], 'approved', me.id); toast.success('Approved', u?.name); }} className="press flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-forest text-ivory dark:bg-champagne dark:text-forest" aria-label={`Approve ${u?.name}`}><Check className="h-4 w-4" /></button>}
+                  {r.status === 'approved' && !r.checkedInAt && <button onClick={() => { void checkInOne(r.id, u?.name); }} className="press flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-sage/50" aria-label={`Check in ${u?.name}`}><ScanLine className="h-4 w-4" /></button>}
+                  {r.status === 'pending' && <button onClick={() => { void decideOne(r.id, 'approved', u?.name); }} className="press flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-forest text-ivory dark:bg-champagne dark:text-forest" aria-label={`Approve ${u?.name}`}><Check className="h-4 w-4" /></button>}
                 </li>
               );
             })}
@@ -219,18 +259,17 @@ export default function Attendees({ role }: { role: Role }) {
         </>
       )}
 
-      <ProfileDrawer userId={profile} onClose={() => setProfile(null)} role={role} />
-      {adding && <AddAttendeeModal events={events.filter((e) => e.status === 'published' && isUpcoming(e))} defaultEvent={eventId} onClose={() => setAdding(false)} />}
+      <ProfileDrawer userId={profile} onClose={() => setProfile(null)} role={role} onDecide={decideOne} onCheckIn={checkInOne} onUndo={undoOne} />
+      {adding && <AddAttendeeModal events={events.filter((e) => e.status === 'published' && isUpcoming(e))} defaultEvent={eventId} onClose={() => setAdding(false)} onCreated={refresh} />}
     </div>
   );
 }
 
-function ProfileDrawer({ userId, onClose, role }: { userId: string | null; onClose: () => void; role: Role }) {
-  const me = useCurrentUser()!;
-  const { users, registrations, events, bulkDecide, bulkCheckIn, undoCheckIn } = useData();
+function ProfileDrawer({ userId, onClose, role, onDecide, onCheckIn, onUndo }: { userId: string | null; onClose: () => void; role: Role; onDecide: (id: string, status: 'approved' | 'rejected', name?: string) => Promise<void>; onCheckIn: (id: string, name?: string) => Promise<void>; onUndo: (id: string, name?: string) => Promise<void> }) {
+  const { users, registrations, events } = useData();
   const scope = useScopeEvents(role);
   const u = users.find((x) => x.id === userId);
-  const regs = registrations.filter((r) => r.userId === userId).sort((a, b) => b.registeredAt.localeCompare(a.registeredAt));
+  const regs = registrations.filter((r) => r.userId === userId && scope.some((event) => event.id === r.eventId)).sort((a, b) => b.registeredAt.localeCompare(a.registeredAt));
   const attended = regs.filter((r) => r.checkedInAt).length;
   const spend = regs.filter((r) => r.status === 'approved').reduce((a, r) => a + (r.amount ?? 0), 0);
   return (
@@ -269,9 +308,9 @@ function ProfileDrawer({ userId, onClose, role }: { userId: string | null; onClo
                       <StatusBadge status={r.status} />
                       {r.checkedInAt && <span className="text-[0.7rem] text-success">Checked in {fmtDateTime(r.checkedInAt)}</span>}
                       {m && <span className="rounded-full bg-champagne/20 px-2 py-0.5 text-[0.65rem] font-semibold text-gold-ink dark:text-champagne">{m.score}% match</span>}
-                      {canAct && r.status === 'pending' && <Button size="sm" className="ml-auto" onClick={() => { bulkDecide([r.id], 'approved', me.id); toast.success('Approved'); }}>Approve</Button>}
-                      {canAct && r.status === 'approved' && !r.checkedInAt && <Button size="sm" variant="secondary" className="ml-auto" onClick={() => { bulkCheckIn([r.id], me.id); toast.success('Checked in'); }}>Check in</Button>}
-                      {canAct && r.checkedInAt && <Button size="sm" variant="ghost" className="ml-auto" onClick={() => { undoCheckIn(r.id, me.id); toast.info('Checked out'); }}>Check out</Button>}
+                      {canAct && r.status === 'pending' && <Button size="sm" className="ml-auto" onClick={() => { void onDecide(r.id, 'approved', u.name); }}>Approve</Button>}
+                      {canAct && r.status === 'approved' && !r.checkedInAt && <Button size="sm" variant="secondary" className="ml-auto" onClick={() => { void onCheckIn(r.id, u.name); }}>Check in</Button>}
+                      {canAct && r.checkedInAt && <Button size="sm" variant="ghost" className="ml-auto" onClick={() => { void onUndo(r.id, u.name); }}>Check out</Button>}
                     </div>
                   </li>
                 );
@@ -284,20 +323,25 @@ function ProfileDrawer({ userId, onClose, role }: { userId: string | null; onClo
   );
 }
 
-function AddAttendeeModal({ events, defaultEvent, onClose }: { events: { id: string; title: string }[]; defaultEvent: string; onClose: () => void }) {
-  const me = useCurrentUser()!;
-  const manualRegister = useData((s) => s.manualRegister);
+function AddAttendeeModal({ events, defaultEvent, onClose, onCreated }: { events: { id: string; title: string }[]; defaultEvent: string; onClose: () => void; onCreated: () => void }) {
   const [f, setF] = useState({ eventId: events.some((e) => e.id === defaultEvent) ? defaultEvent : events[0]?.id ?? '', name: '', email: '', department: '', tier: 'general' as TicketTier });
   const [err, setErr] = useState<string | null>(null);
-  const submit = () => {
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
     if (!f.eventId || f.name.trim().length < 2 || !/^\S+@\S+\.\S+$/.test(f.email)) { setErr('Event, name and a valid email are required.'); return; }
-    const r = manualRegister(f.eventId, { name: f.name.trim(), email: f.email.trim().toLowerCase(), department: f.department.trim() || 'Guest', tier: f.tier }, me.id);
-    if (!r.ok) { setErr(r.reason ?? 'Could not register.'); return; }
-    toast.success('Attendee added', `${f.name} · ${TIER_LABEL[f.tier]} · ${r.registration?.ticketCode}`);
-    onClose();
+    setBusy(true);
+    try {
+      const registration = await manualRegisterRemote(f.eventId, { name: f.name.trim(), email: f.email.trim().toLowerCase(), department: f.department.trim() || 'Guest', tier: f.tier });
+      if (!registration) { setErr('The database did not confirm the registration. Please check the event and guest details.'); return; }
+      onCreated();
+      toast.success('Attendee added', `${f.name} · ${TIER_LABEL[f.tier]} · ${registration.ticketCode}`);
+      onClose();
+    } finally {
+      setBusy(false);
+    }
   };
   return (
-    <Modal open onClose={onClose} title="Add attendee" description="Registers a guest and issues their pass immediately." footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button icon={<Plus className="h-4 w-4" />} onClick={submit}>Add & issue pass</Button></>}>
+    <Modal open onClose={onClose} title="Add attendee" description="Registers a guest and issues their pass immediately." footer={<><Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button><Button disabled={busy} loading={busy} icon={<Plus className="h-4 w-4" />} onClick={submit}>Add & issue pass</Button></>}>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Event" required className="sm:col-span-2"><Select value={f.eventId} onChange={(e) => setF({ ...f, eventId: e.target.value })}>{events.map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}</Select></Field>
         <Field label="Full name" required><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>

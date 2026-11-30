@@ -14,15 +14,16 @@ import { respond, scenarioFromCategory, SCENARIOS, type Ctx, type RecCard, type 
 import { addDaysYMD, cn, fmtDate, money, sleep, todayYMD } from '@/lib/utils';
 import { toast } from '@/store/toast';
 import { Collapse } from '@/components/animated/Collapse';
+import { loadTeam, saveTaskRemote, setEventBudgetRemote } from '@/lib/staffApi';
 
 type Msg = { id: string; role: 'user' | 'bot'; text: string; reply?: Reply };
 const STORE = 'eventopia:assistant';
 const KIND = { venue: { icon: Building2, label: 'Venue' }, budget: { icon: Wallet, label: 'Budget' }, plan: { icon: ListChecks, label: 'Planning' }, schedule: { icon: CalendarClock, label: 'Schedule' } } as const;
 const STARTERS: { s: Scenario; icon: typeof Heart; prompt: string }[] = [
-  { s: 'wedding', icon: Heart, prompt: 'Black-tie gala for 150 guests with a $60,000 budget — which venue and package?' },
-  { s: 'seminar', icon: Presentation, prompt: 'Executive salon for 120 guests next month, budget 20k. Room and schedule?' },
-  { s: 'sports', icon: Trophy, prompt: 'Inter-college basketball tournament for 800 people — give me a planning checklist and budget' },
-  { s: 'conference', icon: Mic2, prompt: 'Leadership summit for 200 delegates, $90k budget. Best dates and venue?' },
+  { s: 'wedding', icon: Heart, prompt: 'Team-building and employee appreciation event for 150 people with a $60,000 budget — which venue and plan?' },
+  { s: 'seminar', icon: Presentation, prompt: 'Board and shareholder networking event for 120 people next month, budget $20,000. Room and schedule?' },
+  { s: 'sports', icon: Trophy, prompt: 'Corporate training workshop for 40 people — give me a planning checklist and budget.' },
+  { s: 'conference', icon: Mic2, prompt: 'Industry convention for 200 delegates with a $90,000 budget. Best dates and venue?' },
 ];
 
 const load = (): Msg[] => { try { const v = JSON.parse(localStorage.getItem(STORE) ?? '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
@@ -31,7 +32,7 @@ export default function Assistant() {
   const me = useCurrentUser()!;
   const nav = useNavigate();
   const mine = useMyEvents();
-  const { venues, events, reservations, setBudget, saveTask, team } = useData();
+  const { venues, events, reservations, team } = useData();
   const [msgs, setMsgs] = useState<Msg[]>(load);
   const [input, setInput] = useState('');
   const [typing, setTyping] = useState(false);
@@ -42,6 +43,15 @@ export default function Assistant() {
 
   useEffect(() => { try { localStorage.setItem(STORE, JSON.stringify(msgs.slice(-30))); } catch { /* quota */ } }, [msgs]);
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [msgs.length, typing]);
+  useEffect(() => {
+    let alive = true;
+    void loadTeam().then((remoteTeam) => {
+      if (!alive) return;
+      if (remoteTeam) useData.setState({ team: remoteTeam });
+      else toast.error('Could not load team', 'Task recommendations may be unassigned until the database connection is restored.');
+    });
+    return () => { alive = false; };
+  }, []);
 
   const ask = async (text: string) => {
     const t = text.trim();
@@ -57,20 +67,43 @@ export default function Assistant() {
     setTyping(false);
   };
 
-  const act = (c: RecCard, r: Reply) => {
+  const act = async (c: RecCard, r: Reply) => {
     if (c.kind === 'venue' || c.kind === 'schedule') {
       const q = new URLSearchParams({ reserve: c.meta?.venueId ?? '', pax: String(r.ctx.pax), title: linked?.title ?? `${SCENARIOS[r.ctx.scenario].label} (planned with assistant)` });
       if (c.meta?.date) q.set('date', c.meta.date);
       nav(`/organizer/bookings?${q}`);
     } else if (c.kind === 'budget') {
       if (!linked) return toast.info('Link an event first', 'Choose one of your events in “Planning for” to apply this budget.');
-      setBudget(linked.id, c.meta!.budget!, me.id);
+      const budget = c.meta!.budget!;
+      if (await setEventBudgetRemote(linked.id, budget, linked.budgetPlan ?? {}) !== true) {
+        toast.error('Could not apply budget', 'The database did not confirm the change.');
+        return;
+      }
+      useData.getState().updateEvent(linked.id, { budget }, me.id);
       toast.success('Budget applied', `${linked.title} → ${money(c.meta!.budget!)}`, { label: 'Open budget', onClick: () => nav(`/organizer/budget?event=${linked.id}`) });
     } else if (c.kind === 'plan') {
       if (!linked) return toast.info('Link an event first', 'Choose one of your events in “Planning for” to add these tasks.');
       const base = linked.date;
-      c.meta!.tasks!.forEach((t, i) => { const dl = addDaysYMD(base, -t.daysBefore); saveTask({ eventId: linked.id, title: t.title, priority: t.priority, assigneeId: team[i % team.length]?.id ?? '', deadline: dl < todayYMD() ? todayYMD() : dl, status: 'todo', description: 'Suggested by the planning assistant (simulated).' }, me.id); });
-      toast.success(`${c.meta!.tasks!.length} tasks added`, linked.title, { label: 'View board', onClick: () => nav(`/organizer/tasks?event=${linked.id}`) });
+      const suggestions = c.meta!.tasks!.map((task, i) => {
+        const deadline = addDaysYMD(base, -task.daysBefore);
+        return {
+          eventId: linked.id,
+          title: task.title,
+          priority: task.priority,
+          assigneeId: team[i % team.length]?.id ?? '',
+          deadline: deadline < todayYMD() ? todayYMD() : deadline,
+          status: 'todo' as const,
+          description: 'Suggested by the planning assistant (simulated).',
+        };
+      });
+      const results = await Promise.all(suggestions.map((task) => saveTaskRemote(task)));
+      const saved = results.flatMap((task) => task ? [task] : []);
+      saved.forEach((task) => useData.getState().saveTask(task, me.id));
+      if (saved.length !== suggestions.length) {
+        toast.error('Some tasks could not be added', `${saved.length} of ${suggestions.length} tasks were saved to the database.`);
+        return;
+      }
+      toast.success(`${saved.length} tasks added`, linked.title, { label: 'View board', onClick: () => nav(`/organizer/tasks?event=${linked.id}`) });
     }
   };
   const actionLabel = (c: RecCard) => (c.kind === 'venue' ? 'Request reservation' : c.kind === 'schedule' ? 'Reserve this date' : c.kind === 'budget' ? 'Apply to event budget' : 'Add to task board');

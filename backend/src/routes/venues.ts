@@ -178,12 +178,22 @@ venuesRouter.post(
 
 venuesRouter.patch(
   '/reservations/:id/status',
-  requireRole('admin'),
   asyncHandler(async (req, res) => {
     const input = parse(
       z.object({ status: z.enum(['pending', 'approved', 'rejected', 'cancelled']) }),
       req.body,
     );
+
+    const { data: reservation, error: findError } = await supabaseAdmin
+      .from('reservations')
+      .select('id,requested_by')
+      .eq('id', req.params.id)
+      .maybeSingle();
+    if (findError) fail(findError);
+    if (!reservation) throw new ApiError(404, 'Reservation not found.');
+    if (req.user!.role !== 'admin' && (reservation.requested_by !== req.user!.id || input.status !== 'cancelled')) {
+      throw new ApiError(403, 'You may only cancel your own reservation.');
+    }
 
     const { data, error } = await supabaseAdmin
       .from('reservations')

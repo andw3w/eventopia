@@ -391,6 +391,43 @@ registrationsRouter.post(
   }),
 );
 
+registrationsRouter.patch(
+  '/registrations/:id/table',
+  asyncHandler(async (req, res) => {
+    const input = parse(z.object({ table_id: z.string().uuid().nullable() }), req.body);
+    const { registration, event } = await registrationForStaff(req.params.id, req.user!);
+    if (input.table_id) {
+      if (!isConfirmed(registration)) throw new ApiError(409, 'Only confirmed guests can be assigned a seat.');
+      const { data: table, error: tableError } = await supabaseAdmin
+        .from('seat_tables')
+        .select('id,seats')
+        .eq('id', input.table_id)
+        .eq('event_id', event.id)
+        .maybeSingle();
+      if (tableError) fail(tableError);
+      if (!table) throw new ApiError(404, 'Seating table not found for this event.');
+
+      const { data: assignments, error: assignmentsError } = await supabaseAdmin
+        .from('registrations')
+        .select('id,status,rsvp')
+        .eq('event_id', event.id)
+        .eq('table_id', table.id);
+      if (assignmentsError) fail(assignmentsError);
+      const occupied = (assignments ?? []).filter((row) => row.id !== registration.id && isConfirmed(row as DbRegistration)).length;
+      if (occupied >= table.seats) throw new ApiError(409, 'This table has no available seats.');
+    }
+
+    const { data, error } = await supabaseAdmin
+      .from('registrations')
+      .update({ table_id: input.table_id })
+      .eq('id', registration.id)
+      .select('table_id')
+      .single();
+    if (error) fail(error);
+    ok(res, { table_id: data.table_id });
+  }),
+);
+
 registrationsRouter.post(
   '/registrations/:id/undo-check-in',
   asyncHandler(async (req, res) => {

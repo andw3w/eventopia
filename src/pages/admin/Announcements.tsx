@@ -94,7 +94,7 @@ function AnnouncementList() {
   );
 }
 
-const SAMPLE: Record<string, string> = { name: 'Alex', event: 'Botanical Gastronomy Gala', date: 'Friday 5 December', link: 'https://eventopia.app/rsvp/…', organizer: 'Theo Laurent', expires: 'Thursday 4 December', time: '7:00 PM', venue: 'The Glasshouse', reference: 'EVT-7KQ2MX' };
+const SAMPLE: Record<string, string> = { name: 'Alex', event: 'Annual Team Appreciation Evening', date: 'Friday 5 December', link: 'https://eventopia.app/rsvp/…', organizer: 'Theo Laurent', expires: 'Thursday 4 December', time: '7:00 PM', venue: 'The Glasshouse', reference: 'EVT-7KQ2MX' };
 const fill = (t: string) => t.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k: string) => SAMPLE[k] ?? `{{${k}}}`);
 
 function Templates() {

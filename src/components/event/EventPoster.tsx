@@ -8,7 +8,7 @@ import { eventPhoto, photoSrc } from '@/lib/eventImages';
  * otherwise renders a generated editorial poster from the category palette.
  */
 export function EventPoster({ event, className, size = 'md', showTitle = true, priority, generated }: { event: Pick<CampusEvent, 'title' | 'category' | 'date' | 'poster' | 'id'>; className?: string; size?: 'sm' | 'md' | 'lg'; showTitle?: boolean; /** eager-load (above the fold) */ priority?: boolean; /** force the graphic poster (no photo) */ generated?: boolean }) {
-  const meta = CATEGORY_META[event.category] ?? CATEGORY_META.Summit;
+  const meta = CATEGORY_META[event.category] ?? CATEGORY_META['Conferences & Conventions'];
   const Icon = meta.icon;
   if (event.poster) {
     return (

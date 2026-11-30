@@ -193,7 +193,7 @@ function Discover({ sample }: { sample: Sample }) {
     <div className="flex h-full flex-col">
       <Bar title="Discover" />
       <div className="flex items-center gap-2 rounded-full bg-white/[0.07] px-3 py-2 text-[0.62rem] text-white/50"><Search className="h-3 w-3" />Search events</div>
-      <div className="mt-2.5 flex gap-1.5 overflow-hidden">{['All', 'Concert', 'Gala', 'Salon'].map((c, k) => <span key={c} className={cn('shrink-0 rounded-full px-2.5 py-1 text-[0.55rem] font-semibold', k === 0 ? 'bg-[#E2C9A5] text-[#181C1D]' : 'bg-white/[0.07] text-white/70')}>{c}</span>)}</div>
+      <div className="mt-2.5 flex gap-1.5 overflow-hidden">{['All', 'Conferences', 'Product launches', 'Networking'].map((c, k) => <span key={c} className={cn('shrink-0 rounded-full px-2.5 py-1 text-[0.55rem] font-semibold', k === 0 ? 'bg-[#E2C9A5] text-[#181C1D]' : 'bg-white/[0.07] text-white/70')}>{c}</span>)}</div>
       <div className="mt-3 space-y-2.5">
         {evs.map((e, k) => (
           <div key={e.id} className={cn('overflow-hidden rounded-2xl bg-white/[0.06]', k === 0 && 'ring-1 ring-[#E2C9A5]/50')}>
@@ -216,7 +216,7 @@ function Apply({ e }: { e: CampusEvent }) {
         {[['Full name', 'Amelia Cruz'], ['Email', 'amelia@example.com']].map(([k, v]) => (
           <div key={k}><p className="text-[0.52rem] font-semibold uppercase tracking-[0.12em] text-white/45">{k}</p><p className="mt-1 rounded-xl bg-white/[0.07] px-2.5 py-2 text-[0.64rem]">{v}</p></div>
         ))}
-        <div><p className="text-[0.52rem] font-semibold uppercase tracking-[0.12em] text-white/45">Why you’d like to come</p><p className="mt-1 h-14 rounded-xl bg-white/[0.07] px-2.5 py-2 text-[0.6rem] leading-relaxed text-white/80">Bringing my two kids — they love live music.<span className="ml-0.5 inline-block h-2.5 w-px translate-y-0.5 animate-pulse bg-white/80" /></p></div>
+        <div><p className="text-[0.52rem] font-semibold uppercase tracking-[0.12em] text-white/45">Why you’d like to come</p><p className="mt-1 h-14 rounded-xl bg-white/[0.07] px-2.5 py-2 text-[0.6rem] leading-relaxed text-white/80">I’m looking forward to meeting peers and exchanging ideas.<span className="ml-0.5 inline-block h-2.5 w-px translate-y-0.5 animate-pulse bg-white/80" /></p></div>
       </div>
       <span className="mt-auto rounded-full bg-[#E2C9A5] py-2.5 text-center text-[0.68rem] font-bold text-[#181C1D]">Send application</span>
       <p className="mt-2 text-center text-[0.52rem] text-white/45">Takes about a minute · no account</p>

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { supabaseAdmin } from '../lib/supabase';
 import { ApiError, asyncHandler, fail, ok, parse } from '../lib/http';
 import { slugify } from '../lib/ids';
-import { eventForStaff, logActivity } from '../lib/services';
+import { eventForStaff, isConfirmed, logActivity } from '../lib/services';
 import { authenticate, requireRole } from '../middleware/auth';
 
 export const eventsRouter = Router();
@@ -11,8 +11,21 @@ eventsRouter.use(authenticate, requireRole('admin', 'organizer'));
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
 const time = z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/, 'Use HH:mm');
-const category = z.enum(['Summit', 'Gala', 'Forum', 'Concert', 'Masterclass', 'Salon', 'Workshop', 'Retreat']);
+const category = z.enum([
+  'Conferences & Conventions',
+  'Trade Shows & Exhibitions',
+  'Workshops & Training',
+  'Product Launches',
+  'Team-Building & Appreciation Events',
+  'Board, Shareholder & Networking Events',
+]);
 const interest = z.enum(['Design', 'Sustainability', 'AI & Tech', 'Executive']);
+const guestDepartment = (guest: unknown): string => {
+  const record = Array.isArray(guest) ? guest[0] : guest;
+  return record && typeof record === 'object' && 'department' in record && typeof record.department === 'string'
+    ? record.department
+    : '';
+};
 
 const eventCreate = z.object({
   title: z.string().trim().min(3).max(160),
@@ -191,6 +204,145 @@ const sessionSchema = z.object({
   capacity: z.coerce.number().int().min(0).default(0),
   kind: z.enum(['keynote', 'talk', 'panel', 'workshop', 'break', 'performance', 'dining']).default('talk'),
 });
+const seatTableSchema = z.object({
+  name: z.string().trim().min(1).max(32),
+  seats: z.coerce.number().int().min(1).max(30),
+  shape: z.enum(['round', 'long']),
+  x: z.coerce.number().min(0).max(100),
+  y: z.coerce.number().min(0).max(100),
+});
+
+eventsRouter.get(
+  '/:id/tables',
+  asyncHandler(async (req, res) => {
+    const event = await eventForStaff(req.params.id, req.user!);
+    const { data, error } = await supabaseAdmin.from('seat_tables').select('*').eq('event_id', event.id).order('name');
+    if (error) fail(error);
+    ok(res, data ?? []);
+  }),
+);
+
+eventsRouter.post(
+  '/:id/tables',
+  asyncHandler(async (req, res) => {
+    const event = await eventForStaff(req.params.id, req.user!);
+    const input = parse(seatTableSchema, req.body);
+    const { data, error } = await supabaseAdmin.from('seat_tables').insert({ ...input, event_id: event.id }).select().single();
+    if (error) fail(error);
+    await logActivity(req.user!.id, 'event', `added ${data.name} to the seating plan for ${event.title}`);
+    ok(res, data, 201);
+  }),
+);
+
+async function tableForStaff(eventId: string, tableId: string, user: Express.Request['user']) {
+  const event = await eventForStaff(eventId, user!);
+  const { data, error } = await supabaseAdmin.from('seat_tables').select('*').eq('id', tableId).eq('event_id', event.id).maybeSingle();
+  if (error) fail(error);
+  if (!data) throw new ApiError(404, 'Seating table not found.');
+  return data;
+}
+
+eventsRouter.patch(
+  '/:id/tables/:tableId',
+  asyncHandler(async (req, res) => {
+    const table = await tableForStaff(req.params.id, req.params.tableId, req.user);
+    const input = parse(seatTableSchema.partial(), req.body);
+    if (input.seats !== undefined) {
+      const { count, error } = await supabaseAdmin
+        .from('registrations')
+        .select('id', { count: 'exact', head: true })
+        .eq('table_id', table.id);
+      if (error) fail(error);
+      if (input.seats < (count ?? 0)) throw new ApiError(409, 'Table capacity cannot be lower than its current assignments.');
+    }
+
+    const { data, error } = await supabaseAdmin.from('seat_tables').update(input).eq('id', table.id).select().single();
+    if (error) fail(error);
+    ok(res, data);
+  }),
+);
+
+eventsRouter.delete(
+  '/:id/tables/:tableId',
+  asyncHandler(async (req, res) => {
+    const table = await tableForStaff(req.params.id, req.params.tableId, req.user);
+    const { error } = await supabaseAdmin.from('seat_tables').delete().eq('id', table.id);
+    if (error) fail(error);
+    ok(res, { deleted: true });
+  }),
+);
+
+eventsRouter.post(
+  '/:id/seating/auto',
+  asyncHandler(async (req, res) => {
+    const event = await eventForStaff(req.params.id, req.user!);
+    const [{ data: tables, error: tablesError }, { data: registrations, error: registrationsError }] = await Promise.all([
+      supabaseAdmin.from('seat_tables').select('*').eq('event_id', event.id).order('name'),
+      supabaseAdmin
+        .from('registrations')
+        .select('id,event_id,guest_id,status,rsvp,tier,table_id,guest:rsvp_guests(department)')
+        .eq('event_id', event.id)
+        .eq('status', 'approved'),
+    ]);
+    if (tablesError) fail(tablesError);
+    if (registrationsError) fail(registrationsError);
+
+    const confirmed = (registrations ?? []).filter((registration) => isConfirmed(registration));
+    const waiting = confirmed
+      .filter((registration) => !registration.table_id)
+      .sort((a, b) => Number(b.tier === 'vip') - Number(a.tier === 'vip') || guestDepartment(a.guest).localeCompare(guestDepartment(b.guest)));
+    const available = new Map((tables ?? []).map((table) => [
+      table.id,
+      table.seats - confirmed.filter((registration) => registration.table_id === table.id).length,
+    ]));
+    const departments = new Map((registrations ?? []).map((registration) => [registration.id, guestDepartment(registration.guest)]));
+    const assignments: { registration_id: string; table_id: string }[] = [];
+
+    for (const registration of waiting) {
+      const department = guestDepartment(registration.guest);
+      const mates = (tables ?? []).find((table) =>
+        (available.get(table.id) ?? 0) > 0 &&
+        confirmed.some((other) =>
+          other.table_id === table.id && departments.get(other.id) === department,
+        ) ||
+        (available.get(table.id) ?? 0) > 0 &&
+        assignments.some((assignment) =>
+          assignment.table_id === table.id && departments.get(assignment.registration_id) === department,
+        ),
+      );
+      const target = mates ?? (tables ?? []).find((table) => (available.get(table.id) ?? 0) > 0);
+      if (!target) break;
+      assignments.push({ registration_id: registration.id, table_id: target.id });
+      available.set(target.id, (available.get(target.id) ?? 0) - 1);
+      departments.set(registration.id, department);
+    }
+
+    const updates = await Promise.all(assignments.map(({ registration_id, table_id }) =>
+      supabaseAdmin.from('registrations').update({ table_id }).eq('id', registration_id),
+    ));
+    const failed = updates.find((result) => result.error);
+    if (failed?.error) fail(failed.error);
+    if (assignments.length) await logActivity(req.user!.id, 'event', `auto-seated ${assignments.length} guests for ${event.title}`);
+    ok(res, { assignments });
+  }),
+);
+
+eventsRouter.post(
+  '/:id/seating/clear',
+  asyncHandler(async (req, res) => {
+    const event = await eventForStaff(req.params.id, req.user!);
+    const { data, error } = await supabaseAdmin
+      .from('registrations')
+      .update({ table_id: null })
+      .eq('event_id', event.id)
+      .not('table_id', 'is', null)
+      .select('id');
+    if (error) fail(error);
+    const count = data?.length ?? 0;
+    if (count) await logActivity(req.user!.id, 'event', `cleared the seating plan for ${event.title}`);
+    ok(res, { cleared: count });
+  }),
+);
 
 eventsRouter.get(
   '/:id/sessions',
@@ -222,6 +374,26 @@ eventsRouter.post(
     if (error) fail(error);
     await logActivity(req.user!.id, 'event', `added session “${data.title}” to ${event.title}`);
     ok(res, data, 201);
+  }),
+);
+
+eventsRouter.patch(
+  '/sessions/:sessionId/headcount',
+  asyncHandler(async (req, res) => {
+    const session = await sessionForStaff(req.params.sessionId, req.user);
+    const input = parse(
+      z.object({ attended: z.coerce.number().int().min(0).max(session.capacity) }),
+      req.body,
+    );
+    const { data, error } = await supabaseAdmin
+      .from('sessions')
+      .update({ attended: input.attended })
+      .eq('id', session.id)
+      .select('id,attended')
+      .single();
+    if (error) fail(error);
+    await logActivity(req.user!.id, 'attendance', `updated the headcount for “${session.title}”`);
+    ok(res, data);
   }),
 );
 

@@ -47,7 +47,7 @@ function VenueArt({ v, className }: { v: Venue; className?: string }) {
 export default function Venues({ role }: { role: Role }) {
   const me = useCurrentUser()!;
   const { venues, reservations } = useStaffVenues();
-  const { users, setReservationStatus, deleteVenue } = useData();
+  const { users, deleteVenue } = useData();
   const isAdmin = role === 'admin';
   const [tab, setTab] = useState<'venues' | 'reservations' | 'availability'>('venues');
   const [q, setQ] = useState('');
@@ -66,10 +66,28 @@ export default function Venues({ role }: { role: Role }) {
   }, [reservations, isAdmin, me.id, resFilter]);
   const pendingCount = (isAdmin ? reservations : reservations.filter((r) => r.requestedBy === me.id)).filter((r) => r.status === 'pending').length;
 
-  const decide = (r: Reservation, s: Reservation['status']) => { setReservationStatus(r.id, s, me.id); toast.success(`Reservation ${s}`, r.title); };
+  const decide = async (r: Reservation, status: Reservation['status']) => {
+    try {
+      await backendRequest(`/api/venues/reservations/${encodeURIComponent(r.id)}/status`, z.object({ id: z.string() }), {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      useData.setState((state) => ({ reservations: state.reservations.map((item) => item.id === r.id ? { ...item, status } : item) }));
+      toast.success(`Reservation ${status}`, r.title);
+    } catch (error) {
+      toast.error('Could not update reservation', error instanceof Error ? error.message : 'Please try again.');
+    }
+  };
   const removeVenue = async (v: Venue) => {
     if (!(await confirm({ title: `Delete ${v.name}?`, message: 'Its reservations will be removed. Events that use it keep their reference but show no venue.', confirmLabel: 'Delete venue', tone: 'danger' }))) return;
-    deleteVenue(v.id, me.id); setViewing(null); toast.success('Venue deleted');
+    try {
+      await backendRequest(`/api/venues/${encodeURIComponent(v.id)}`, z.object({ deleted: z.boolean() }), { method: 'DELETE' });
+      deleteVenue(v.id, me.id);
+      setViewing(null);
+      toast.success('Venue deleted');
+    } catch (error) {
+      toast.error('Could not delete venue', error instanceof Error ? error.message : 'Please try again.');
+    }
   };
 
   const resColumns: Column<Reservation>[] = [
@@ -268,14 +286,13 @@ function VenueForm({ open, venue, onClose }: { open: boolean; venue: Venue | nul
     const draft: Venue = { ...(venue ?? { hue: Math.floor(Math.random() * 360) } as Venue), ...f, id: venue?.id ?? '', capacity: Number(f.capacity), hourlyRate: Number(f.hourlyRate), facilities: f.facilities.split(',').map((x) => x.trim()).filter(Boolean) };
     setBusy(true);
     try {
+      if (!me.authUserId) throw new Error('Your organizer profile is not linked to the database. Sign in again before saving.');
       let id = draft.id || undefined;
-      if (me.authUserId) {
-        const remote = await backendRequest('/api/venues' + (id ? `/${id}` : ''), z.object({ id: z.string().uuid() }), {
-          method: id ? 'PATCH' : 'POST',
-          body: JSON.stringify(toBackendVenue(draft)),
-        });
-        id = remote.id;
-      }
+      const remote = await backendRequest('/api/venues' + (id ? `/${id}` : ''), z.object({ id: z.string().uuid() }), {
+        method: id ? 'PATCH' : 'POST',
+        body: JSON.stringify(toBackendVenue(draft)),
+      });
+      id = remote.id;
       saveVenue({ ...draft, id }, me.id);
       toast.success(venue ? 'Venue updated' : 'Venue added', f.name);
       setLastId(undefined); onClose();
@@ -305,17 +322,18 @@ function VenueForm({ open, venue, onClose }: { open: boolean; venue: Venue | nul
 
 function ReservationForm({ open, initialVenue, prefill, onClose }: { open: boolean; initialVenue?: string; prefill?: { date?: string; attendees?: number; title?: string }; onClose: () => void }) {
   const me = useCurrentUser()!;
-  const { venues, reservations, requestReservation } = useData();
+  const { venues, reservations } = useData();
   const myEvents = useMyEvents();
   const blank = { venueId: initialVenue ?? '', eventId: '', title: prefill?.title ?? '', date: prefill?.date ?? '', startTime: '09:00', endTime: '12:00', attendees: prefill?.attendees ?? 50, notes: '' };
   const [f, setF] = useState(blank);
   const [err, setErr] = useState<Record<string, string>>({});
   const [openedFor, setOpenedFor] = useState<string | undefined | null>(null);
+  const [busy, setBusy] = useState(false);
   if (open && openedFor !== (initialVenue ?? '')) { setOpenedFor(initialVenue ?? ''); setF({ ...blank, venueId: initialVenue ?? '' }); setErr({}); }
   const venue = venues.find((v) => v.id === f.venueId);
   const conflicts = f.venueId && f.date && f.endTime > f.startTime ? conflictsOf({ id: 'new', venueId: f.venueId, date: f.date, startTime: f.startTime, endTime: f.endTime, eventId: f.eventId || undefined }, reservations) : [];
   const close = () => { setOpenedFor(null); onClose(); };
-  const submit = () => {
+  const submit = async () => {
     const e: Record<string, string> = {};
     if (!f.venueId) e.venueId = 'Choose a venue.';
     if (f.title.trim().length < 3) e.title = 'Add a title.';
@@ -324,14 +342,65 @@ function ReservationForm({ open, initialVenue, prefill, onClose }: { open: boole
     if (!(f.attendees > 0)) e.attendees = 'Enter expected attendees.';
     setErr(e);
     if (Object.keys(e).length) return;
-    const { conflicts: c } = requestReservation({ venueId: f.venueId, eventId: f.eventId || undefined, requestedBy: me.id, title: f.title.trim(), date: f.date, startTime: f.startTime, endTime: f.endTime, attendees: f.attendees, notes: f.notes }, me.id);
-    if (c.length) toast.warning('Request submitted with conflicts', `Overlaps ${c.length} booking(s). An administrator will review it.`);
-    else toast.success('Reservation requested', `${venue?.name} · ${fmtDate(f.date)}`);
-    close();
+    setBusy(true);
+    try {
+      const result = await backendRequest('/api/venues/reservations', z.object({
+        reservation: z.object({
+          id: z.string(),
+          venue_id: z.string(),
+          event_id: z.string().nullable().optional(),
+          requested_by: z.string(),
+          title: z.string(),
+          date: z.string(),
+          start_time: z.string(),
+          end_time: z.string(),
+          attendees: z.coerce.number(),
+          notes: z.string().nullable().optional(),
+          status: z.enum(['pending', 'approved', 'rejected', 'cancelled']),
+          created_at: z.string(),
+        }).passthrough(),
+        conflicts: z.array(z.unknown()),
+      }), {
+        method: 'POST',
+        body: JSON.stringify({
+          venue_id: f.venueId,
+          event_id: f.eventId || null,
+          title: f.title.trim(),
+          date: f.date,
+          start_time: f.startTime,
+          end_time: f.endTime,
+          attendees: f.attendees,
+          notes: f.notes,
+        }),
+      });
+      const row = result.reservation;
+      const reservation: Reservation = {
+        id: row.id,
+        venueId: row.venue_id,
+        eventId: row.event_id ?? undefined,
+        requestedBy: row.requested_by,
+        title: row.title,
+        date: row.date,
+        startTime: row.start_time.slice(0, 5),
+        endTime: row.end_time.slice(0, 5),
+        attendees: row.attendees,
+        notes: row.notes ?? undefined,
+        status: row.status,
+        createdAt: row.created_at,
+      };
+      useData.setState((state) => ({ reservations: [reservation, ...state.reservations.filter((item) => item.id !== reservation.id)] }));
+      if (result.conflicts.length) toast.warning('Request submitted with conflicts', `Overlaps ${result.conflicts.length} booking(s). An administrator will review it.`);
+      else toast.success('Reservation requested', `${venue?.name} · ${fmtDate(f.date)}`);
+      close();
+    } catch (error) {
+      toast.error('Could not submit reservation', error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <Modal open={open} onClose={close} title="Request a reservation" description="Requests are reviewed by the platform administrator." size="lg"
-      footer={<><Button variant="secondary" onClick={close}>Cancel</Button><Button onClick={submit} icon={<CalendarPlus className="h-4 w-4" />}>Submit request</Button></>}>
+      footer={<><Button variant="secondary" disabled={busy} onClick={close}>Cancel</Button><Button disabled={busy} loading={busy} onClick={submit} icon={<CalendarPlus className="h-4 w-4" />}>Submit request</Button></>}>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Venue" htmlFor="rf-v" error={err.venueId} required className="sm:col-span-2">
           <Select id="rf-v" value={f.venueId} onChange={(e) => setF({ ...f, venueId: e.target.value })} invalid={!!err.venueId}><option value="">Select…</option>{venues.map((v) => <option key={v.id} value={v.id} disabled={v.status === 'maintenance'}>{v.name} · cap. {v.capacity}{v.status === 'maintenance' ? ' (maintenance)' : ''}</option>)}</Select>

@@ -19,7 +19,12 @@ const BY_EVENT: Record<string, PhotoKey> = {
   'e-wellness': 'retreat', 'e-zero': 'retreat',
 };
 const BY_CATEGORY: Record<EventCategory, PhotoKey> = {
-  Summit: 'summit', Gala: 'gala', Forum: 'forum', Concert: 'chamber', Masterclass: 'floral', Salon: 'breakfast', Workshop: 'floral', Retreat: 'retreat',
+  'Conferences & Conventions': 'summit',
+  'Trade Shows & Exhibitions': 'forum',
+  'Workshops & Training': 'floral',
+  'Product Launches': 'chamber',
+  'Team-Building & Appreciation Events': 'gala',
+  'Board, Shareholder & Networking Events': 'breakfast',
 };
 
 export const photoSrc = (k: PhotoKey, small = false) => `/images/events/${k}${small ? '-sm' : ''}.webp`;

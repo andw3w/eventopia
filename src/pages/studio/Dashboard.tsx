@@ -19,6 +19,7 @@ import { t } from '@/animations/transitions';
 import { isUpcoming, sortByDate } from '@/lib/selectors';
 import { useIsDark } from '@/components/ui/Charts';
 import { SwitchPill } from '@/components/motion/SwitchPill';
+import { useStaffEvaluations, useStaffExpenses, useStaffRegistrations, useStaffSessionsForEvents } from '@/hooks/useStaffData';
 
 // Chart palette (theme v2): champagne, gold and warm greys, dusty blue only for extra series.
 // The --c-chart-* tokens switch with the theme, so one map serves both.
@@ -68,8 +69,13 @@ export function KpiCard({ icon: Icon, label, value, delta, deltaTone = 'up', spa
 export default function StudioDashboard({ role }: { role: Role }) {
   const me = useCurrentUser()!;
   const navigate = useNavigate();
-  const s = useData();
   const events = useScopeEvents(role);
+  const eventIds = events.map((event) => event.id);
+  const registrationData = useStaffRegistrations('all', eventIds);
+  const expenseData = useStaffExpenses(eventIds);
+  const evaluationData = useStaffEvaluations(eventIds);
+  const sessionData = useStaffSessionsForEvents(eventIds);
+  const s = useData();
   const setUI = useUI((x) => x.set);
   const now = useNow();
   const [range, setRange] = useState<Range>('7d');
@@ -92,6 +98,7 @@ export default function StudioDashboard({ role }: { role: Role }) {
 
   return (
     <div>
+      {(registrationData.error || expenseData.error || evaluationData.error || sessionData.error) && <p role="alert" className="mb-4 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning">Some dashboard metrics could not be loaded from the database, so affected figures may be incomplete.</p>}
       {/* Editorial header */}
       <header className="mb-7 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
         <div className="min-w-0">

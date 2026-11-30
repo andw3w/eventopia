@@ -13,7 +13,7 @@ import { MagneticButton, LiveDot } from '@/components/motion/MotionPrimitives';
 import { Meter } from '@/components/charts/StudioCharts';
 import { sessionConflicts } from '@/lib/studio';
 import { useStaffEvents, useStaffSessions, useStaffVenues } from '@/hooks/useStaffData';
-import { saveSession as apiSaveSession, deleteSession as apiDeleteSession } from '@/lib/staffApi';
+import { saveSession as apiSaveSession, deleteSession as apiDeleteSession, setSessionHeadcount } from '@/lib/staffApi';
 import { addDaysYMD, cn, fmtDate, fmtTime, timeRange, timeToMin, todayYMD } from '@/lib/utils';
 import { confirm } from '@/store/confirm';
 import { toast } from '@/store/toast';
@@ -54,6 +54,11 @@ export default function MasterSchedule({ role }: { role: Role }) {
   const { sessions: remoteSessions } = useStaffSessions(eventId);
   const sessions = remoteSessions ?? localSessions;
   const setParam = (k: string, v: string | null) => { const n = new URLSearchParams(sp); if (v) n.set(k, v); else n.delete(k); setSp(n, { replace: true }); };
+  const changeHeadcount = async (session: Session, delta: number) => {
+    const updated = await setSessionHeadcount(session.id, session.attended + delta);
+    if (updated === null) { toast.error('Could not update headcount', 'The database did not confirm the change.'); return; }
+    adjust(session.id, updated - session.attended);
+  };
 
   const evSessions = useMemo(() => sessions.filter((x) => x.eventId === eventId), [sessions, eventId]);
   const days = useMemo(() => {
@@ -197,7 +202,13 @@ export default function MasterSchedule({ role }: { role: Role }) {
       )}
 
       <Drawer open={!!open} onClose={() => setParam('session', null)} title="Session"
-        footer={open && <div className="flex gap-2"><Button variant="secondary" className="flex-1" icon={<Pencil className="h-4 w-4" />} onClick={() => setEdit(open)}>Edit</Button><Button variant="danger" icon={<Trash2 className="h-4 w-4" />} onClick={async () => { if (await confirm({ title: 'Delete session?', message: `“${open.title}” will be removed from the agenda.`, confirmLabel: 'Delete', tone: 'danger' })) { localDeleteSession(open.id, me.id); void apiDeleteSession(open.id); setParam('session', null); toast.success('Session deleted'); } }}>Delete</Button></div>}>
+        footer={open && <div className="flex gap-2"><Button variant="secondary" className="flex-1" icon={<Pencil className="h-4 w-4" />} onClick={() => setEdit(open)}>Edit</Button><Button variant="danger" icon={<Trash2 className="h-4 w-4" />} onClick={async () => {
+          if (!(await confirm({ title: 'Delete session?', message: `“${open.title}” will be removed from the agenda.`, confirmLabel: 'Delete', tone: 'danger' }))) return;
+          if (await apiDeleteSession(open.id) !== true) { toast.error('Could not delete session', 'The database did not confirm the deletion.'); return; }
+          localDeleteSession(open.id, me.id);
+          setParam('session', null);
+          toast.success('Session deleted');
+        }}>Delete</Button></div>}>
         {open && (
           <div className="space-y-5">
             <div>
@@ -214,8 +225,8 @@ export default function MasterSchedule({ role }: { role: Role }) {
               <div className="mb-2 flex items-center justify-between"><p className="flex items-center gap-1.5 text-sm font-semibold"><Users className="h-4 w-4" />Live headcount</p><p className="font-mono text-sm"><b className="text-lg">{open.attended}</b> / {open.capacity}</p></div>
               <Meter value={open.capacity ? open.attended / open.capacity : 0} tone="auto" height={10} label="Headcount" />
               <div className="mt-3 flex gap-2">
-                <Button size="sm" variant="secondary" icon={<Minus className="h-4 w-4" />} onClick={() => adjust(open.id, -1)} disabled={open.attended <= 0} aria-label="Remove one from headcount">Out</Button>
-                <Button size="sm" icon={<Plus className="h-4 w-4" />} onClick={() => adjust(open.id, 1)} disabled={open.attended >= open.capacity} aria-label="Add one to headcount">In</Button>
+                <Button size="sm" variant="secondary" icon={<Minus className="h-4 w-4" />} onClick={() => { void changeHeadcount(open, -1); }} disabled={open.attended <= 0} aria-label="Remove one from headcount">Out</Button>
+                <Button size="sm" icon={<Plus className="h-4 w-4" />} onClick={() => { void changeHeadcount(open, 1); }} disabled={open.attended >= open.capacity} aria-label="Add one to headcount">In</Button>
                 <span className="ml-auto self-center text-xs text-muted">{open.capacity ? Math.round((open.attended / open.capacity) * 100) : 0}% full</span>
               </div>
             </div>
@@ -232,10 +243,8 @@ export default function MasterSchedule({ role }: { role: Role }) {
 }
 
 function SlotModal({ initial, eventId, days, defaultDay, tracks, onClose }: { initial?: Session; eventId: string; days: string[]; defaultDay: string; tracks: string[]; onClose: () => void }) {
-  const me = useCurrentUser()!;
   const sessions = useData((s) => s.sessions);
   const venues = useStaffVenues().venues.filter((v) => !v.partner);
-  const saveSession = useData((s) => s.saveSession);
   const event = useData((s) => s.events.find((e) => e.id === eventId))!;
   const [f, setF] = useState({
     title: initial?.title ?? '', track: initial?.track ?? tracks[0] ?? 'Main Stage', newTrack: '', venueId: initial?.venueId ?? event.venueId, date: initial?.date ?? defaultDay ?? event.date,
@@ -243,6 +252,7 @@ function SlotModal({ initial, eventId, days, defaultDay, tracks, onClose }: { in
     capacity: String(initial?.capacity ?? Math.min(event.maxParticipants, venues.find((v) => v.id === event.venueId)?.capacity ?? 100)), description: initial?.description ?? '',
   });
   const [ack, setAck] = useState(false);
+  const [saving, setSaving] = useState(false);
   const set = (p: Partial<typeof f>) => { setF((x) => ({ ...x, ...p })); setAck(false); };
   const trackName = f.track === '__new' ? f.newTrack.trim() : f.track;
   const conflicts = sessionConflicts(sessions, { id: initial?.id, eventId, date: f.date, startTime: f.startTime, endTime: f.endTime, venueId: f.venueId, track: trackName });
@@ -250,20 +260,24 @@ function SlotModal({ initial, eventId, days, defaultDay, tracks, onClose }: { in
   const cap = venues.find((v) => v.id === f.venueId)?.capacity ?? 0;
   const valid = f.title.trim().length >= 3 && trackName && f.speaker.trim() && !timeErr;
 
-  const submit = () => {
+  const submit = async () => {
     if (!valid) { toast.error('Check the form', 'Title, track, speaker and a valid time are required.'); return; }
     if (conflicts.length && !ack) { setAck(true); return; }
     const payload = { id: initial?.id, eventId, title: f.title.trim(), track: trackName, venueId: f.venueId, date: f.date, startTime: f.startTime, endTime: f.endTime, speaker: f.speaker.trim(), speakerRole: f.speakerRole.trim() || undefined, kind: f.kind as Session['kind'], capacity: Math.min(Number(f.capacity) || cap, cap), description: f.description.trim() || `${f.title.trim()} with ${f.speaker.trim()}.`, attended: initial?.attended };
-    // Write through: instant local feedback, then persist to the API when it is available.
-    saveSession(payload, me.id);
-    void apiSaveSession(eventId, payload);
+    setSaving(true);
+    const savedId = await apiSaveSession(eventId, payload);
+    setSaving(false);
+    if (savedId === null) { toast.error('Could not save session', 'The database did not confirm the change.'); return; }
+    useData.setState((state) => ({
+      sessions: [...state.sessions.filter((session) => session.id !== savedId), { ...payload, id: savedId, attended: payload.attended ?? 0 }],
+    }));
     toast.success(initial ? 'Session updated' : 'Slot added', conflicts.length ? 'Saved with an overlap — keep an eye on the room.' : `${f.title.trim()} · ${timeRange(f.startTime, f.endTime)}`);
     onClose();
   };
 
   return (
     <Modal open onClose={onClose} title={initial ? 'Edit session' : 'Add slot'} description={event.title} size="lg"
-      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button variant={conflicts.length && ack ? 'danger' : 'primary'} onClick={submit} data-testid="save-slot">{conflicts.length && ack ? 'Save anyway' : initial ? 'Save changes' : 'Add slot'}</Button></>}>
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button variant={conflicts.length && ack ? 'danger' : 'primary'} loading={saving} disabled={saving} onClick={() => { void submit(); }} data-testid="save-slot">{conflicts.length && ack ? 'Save anyway' : initial ? 'Save changes' : 'Add slot'}</Button></>}>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Title" required className="sm:col-span-2"><Input value={f.title} onChange={(e) => set({ title: e.target.value })} placeholder="e.g. Fireside: Designing with daylight" /></Field>
         <Field label="Track" required>

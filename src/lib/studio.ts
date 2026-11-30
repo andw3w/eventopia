@@ -9,6 +9,7 @@ import { EXPENSE_CATEGORIES, TICKET_TIERS } from '@/types';
 import type { DataState } from '@/store/data';
 import { useData } from '@/store/data';
 import { useCurrentUser } from '@/store/session';
+import { useStaffEvents } from '@/hooks/useStaffData';
 import { eventPhase, eventStats, isUpcoming, sortByDate } from '@/lib/selectors';
 import { money, timeToMin, todayYMD } from '@/lib/utils';
 
@@ -22,7 +23,7 @@ export function scopeEvents(events: CampusEvent[], role: Role, userId?: string) 
 
 export function useScopeEvents(role: Role) {
   const me = useCurrentUser();
-  const events = useData((s) => s.events);
+  const events = useStaffEvents();
   return useMemo(() => scopeEvents(events, role, me?.id), [events, role, me?.id]);
 }
 

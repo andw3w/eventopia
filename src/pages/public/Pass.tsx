@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { z } from 'zod';
 import { CalendarDays, CheckCircle2, Clock, MapPin, QrCode, RefreshCw, Ticket } from 'lucide-react';
 import { TIER_LABEL, type CampusEvent } from '@/types';
-import { useData } from '@/store/data';
 import { useSeo } from '@/hooks/useSeo';
 import { PublicLayout } from '@/components/public/PublicLayout';
 import { Button, ButtonLink } from '@/components/ui/Button';
@@ -49,33 +48,12 @@ export default function PublicPass() {
   const [error, setError] = useState('');
   const [tick, setTick] = useState(0);
 
-  const fallback = useCallback((): PassView | null => {
-    const s = useData.getState();
-    const reg = s.registrations.find((r) => r.id === regId && r.ticketCode.toUpperCase() === code.toUpperCase());
-    if (!reg || reg.status !== 'approved' || reg.rsvp === 'declined') return null;
-    const event = s.events.find((e) => e.id === reg.eventId);
-    if (!event) return null;
-    const guest = s.users.find((u) => u.id === reg.userId);
-    return {
-      reference: reg.reference,
-      tier: reg.tier ?? 'general',
-      rsvp: reg.rsvp ?? null,
-      checkedInAt: reg.checkedInAt,
-      guestFirstName: guest?.name.split(' ')[0] ?? 'Guest',
-      event: {
-        id: event.id, title: event.title, slug: event.slug, date: event.date,
-        startTime: event.startTime, endTime: event.endTime, status: event.status,
-        venueName: s.venues.find((v) => v.id === event.venueId)?.name,
-      },
-    };
-  }, [regId, code]);
-
   useEffect(() => {
     let alive = true;
     setLoading(true);
     setError('');
     if (!regId || !code) {
-      setView(fallback());
+      setView(null);
       setError('This pass link is incomplete — open the QR code again.');
       setLoading(false);
       return;
@@ -102,14 +80,13 @@ export default function PublicPass() {
           setView(null);
           setError('This pass is not valid or is no longer active.');
         } else {
-          // API unavailable — use the browser's own copy.
-          setView(fallback());
-          setError(fallback() ? '' : 'We couldn’t load this pass. Please try again.');
+          setView(null);
+          setError('We couldn’t load this pass from the database. Please try again.');
         }
       })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [regId, code, fallback, tick]);
+  }, [regId, code, tick]);
 
   useSeo({ title: view ? `Your pass · ${view.event.title}` : 'Your pass', index: false });
 
@@ -130,7 +107,7 @@ export default function PublicPass() {
         ) : (
           <>
             <div className="mt-5 overflow-hidden rounded-[1.5rem] border border-line bg-surface shadow-lift">
-              <EventPoster event={{ title: view.event.title, date: view.event.date, id: view.event.id, category: 'Summit', poster: null } as Pick<CampusEvent, 'title' | 'date' | 'id' | 'category' | 'poster'>} size="lg" showTitle={false} className="h-40 w-full" />
+              <EventPoster event={{ title: view.event.title, date: view.event.date, id: view.event.id, category: 'Conferences & Conventions', poster: null } as Pick<CampusEvent, 'title' | 'date' | 'id' | 'category' | 'poster'>} size="lg" showTitle={false} className="h-40 w-full" />
               <div className="p-5 sm:p-6">
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-success/15 px-2.5 py-1 text-xs font-bold text-success"><CheckCircle2 className="h-3.5 w-3.5" />You’re on the guest list</span>
                 <h1 className="mt-3 font-display text-[1.8rem] font-semibold leading-tight">{view.event.title}</h1>

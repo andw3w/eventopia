@@ -13,11 +13,13 @@ import { TicketModal } from '@/components/event/TicketModal';
 import { downloadTicketPDF } from '@/lib/pdf';
 import { fmtDate, sleep, timeRange } from '@/lib/utils';
 import { toast } from '@/store/toast';
+import { useStaffRegistrations } from '@/hooks/useStaffData';
 
 export default function Tickets() {
   const mine = useMyEvents();
-  const { registrations, users, venues } = useData();
   const [eventId, setEventId] = useEventParam(mine[0]?.id, false, mine);
+  const { registrations, users, loading, error } = useStaffRegistrations(eventId ?? 'all', eventId ? [eventId] : mine.map((event) => event.id));
+  const venues = useData((state) => state.venues);
   const [q, setQ] = useState('');
   const [open, setOpen] = useState<Registration | null>(null);
   const [busy, setBusy] = useState(false);
@@ -48,6 +50,8 @@ export default function Tickets() {
         <SearchInput value={q} onChange={setQ} placeholder="Search participant or code" className="sm:max-w-xs" />
         <p className="text-sm text-muted sm:ml-auto sm:self-center">{tickets.length} issued · {tickets.filter((t) => t.checkedInAt).length} used</p>
       </div>
+      {error && <p role="alert" className="rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning">Pass records could not be refreshed from the database. Showing any previously loaded records.</p>}
+      {loading && <p className="text-sm text-muted" role="status">Refreshing pass records…</p>}
       {tickets.length ? (
         <div className="grid grid-cols-1 gap-3 xs:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
           {tickets.map((r) => { const u = users.find((x) => x.id === r.userId); return (

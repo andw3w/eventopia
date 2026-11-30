@@ -33,7 +33,11 @@ export default function OrganizerDashboard() {
   const s = useData();
   const mine = useStaffEvents();
   const mineIds = useMemo(() => mine.map((e) => e.id), [mine]);
-  const { registrations: regs } = useStaffRegistrations('all', mineIds);
+  const { registrations: regs, refresh: refreshRegs } = useStaffRegistrations('all', mineIds);
+  useEffect(() => {
+    const timer = setInterval(refreshRegs, 12_000);
+    return () => clearInterval(timer);
+  }, [refreshRegs]);
   const reduced = useReducedMotionPref();
   const upcoming = mine.filter((e) => e.status === 'published' && isUpcoming(e));
   const next = upcoming[0];

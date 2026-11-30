@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -19,6 +19,7 @@ import { ProgressTrail } from '@/components/event/ProgressTrail';
 import { cn, daysUntil, fmtDate, todayYMD, addDaysYMD } from '@/lib/utils';
 import { toast } from '@/store/toast';
 import { confirm } from '@/store/confirm';
+import { addTeamMemberRemote, deleteTaskRemote, loadTasks, loadTeam, saveTaskRemote } from '@/lib/staffApi';
 
 const COLS: { id: TaskStatus; label: string; dot: string }[] = [
   { id: 'todo', label: 'To Do', dot: 'bg-champagne' },
@@ -41,7 +42,7 @@ type V = z.infer<typeof schema>;
 export default function Tasks() {
   const me = useCurrentUser()!;
   const mine = useMyEvents();
-  const { tasks, team, saveTask, deleteTask, setTaskStatus, addTeamMember } = useData();
+  const { tasks, team, deleteTask } = useData();
   const { isMobile } = useDevice();
   const [eventId, setEventId] = useEventParam(undefined, true, mine);
   const [assignee, setAssignee] = useState('all');
@@ -51,14 +52,46 @@ export default function Tasks() {
   const [mobileCol, setMobileCol] = useState<TaskStatus>('todo');
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<TaskStatus | null>(null);
+  const [loadError, setLoadError] = useState(false);
 
   const ids = useMemo(() => new Set(eventId === 'all' ? mine.map((e) => e.id) : [eventId]), [mine, eventId]);
+  const eventKey = useMemo(() => [...ids].sort().join(','), [ids]);
+  useEffect(() => {
+    let alive = true;
+    const eventIds = eventKey ? eventKey.split(',') : [];
+    void Promise.all([loadTeam(), ...eventIds.map(loadTasks)]).then(([remoteTeam, ...taskResults]) => {
+      if (!alive) return;
+      const failed = remoteTeam === null || taskResults.some((result) => result === null);
+      setLoadError(failed);
+      if (remoteTeam) useData.setState({ team: remoteTeam });
+      const loadedTasks = taskResults.flatMap((result) => result ?? []);
+      if (loadedTasks.length || taskResults.every((result) => result !== null)) {
+        const scope = new Set(eventIds.filter((_, index) => taskResults[index] !== null));
+        useData.setState((state) => ({
+          tasks: [...state.tasks.filter((task) => !scope.has(task.eventId)), ...loadedTasks],
+        }));
+      }
+    });
+    return () => { alive = false; };
+  }, [eventKey]);
+
   const scoped = tasks.filter((t) => ids.has(t.eventId));
   const rows = scoped.filter((t) => (assignee === 'all' || t.assigneeId === assignee) && (priority === 'all' || t.priority === priority));
   const done = scoped.filter((t) => t.status === 'completed').length;
 
-  const move = (t: Task, s: TaskStatus) => { if (t.status === s) return; const prev = t.status; setTaskStatus(t.id, s, me.id); toast.success(`Moved to ${COLS.find((c) => c.id === s)!.label}`, t.title, { label: 'Undo', onClick: () => setTaskStatus(t.id, prev, me.id) }); };
-  const remove = async (t: Task) => { if (await confirm({ title: 'Delete task?', message: t.title, confirmLabel: 'Delete', tone: 'danger' })) { deleteTask(t.id); toast.success('Task deleted', undefined, { label: 'Undo', onClick: () => saveTask(t, me.id) }); } };
+  const move = async (t: Task, status: TaskStatus) => {
+    if (t.status === status) return;
+    const updated = await saveTaskRemote({ ...t, status });
+    if (!updated) { toast.error('Could not update task', 'The database did not confirm the status change.'); return; }
+    useData.getState().saveTask(updated, me.id);
+    toast.success(`Moved to ${COLS.find((c) => c.id === status)!.label}`, t.title);
+  };
+  const remove = async (t: Task) => {
+    if (!(await confirm({ title: 'Delete task?', message: t.title, confirmLabel: 'Delete', tone: 'danger' }))) return;
+    if (await deleteTaskRemote(t.id) !== true) { toast.error('Could not delete task', 'The database did not confirm the deletion.'); return; }
+    deleteTask(t.id);
+    toast.success('Task deleted');
+  };
 
   if (!mine.length) return <div><PageHeader title="Tasks & Team" /><Card><EmptyState icon={ListTodo} title="No events yet" action={<ButtonLink to="/organizer/events/new">Create event</ButtonLink>} /></Card></div>;
 
@@ -93,6 +126,7 @@ export default function Tasks() {
         </div>
         <div className="lg:ml-auto lg:w-64"><ProgressTrail value={done} max={Math.max(1, scoped.length)} label="Progress" detail={`${done}/${scoped.length} done`} tone="sage" /></div>
       </div>
+      {loadError && <p role="alert" className="rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning">Some task or team data could not be loaded from the database. Changes are disabled for those records until the connection is restored.</p>}
       {isMobile ? (
         <>
           <Tabs value={mobileCol} onChange={setMobileCol} layoutId="task-col" className="w-full" items={COLS.map((c) => ({ value: c.id, label: c.label, count: rows.filter((t) => t.status === c.id).length }))} />
@@ -100,8 +134,20 @@ export default function Tasks() {
         </>
       ) : <div className="grid gap-4 md:grid-cols-3">{COLS.map(column)}</div>}
 
-      {edit && <TaskModal initial={edit === 'new' ? undefined : edit} defaultEvent={eventId !== 'all' ? eventId : mine[0].id} onClose={() => setEdit(null)} onSave={(v) => { saveTask({ ...v, id: edit === 'new' ? undefined : edit.id }, me.id); toast.success(edit === 'new' ? 'Task created' : 'Task updated', v.title); setEdit(null); }} />}
-      <TeamModal open={teamOpen} onClose={() => setTeamOpen(false)} onAdd={(m) => { addTeamMember(m); toast.success('Team member added', m.name); }} />
+      {edit && <TaskModal initial={edit === 'new' ? undefined : edit} defaultEvent={eventId !== 'all' ? eventId : mine[0].id} onClose={() => setEdit(null)} onSave={async (v) => {
+        const saved = await saveTaskRemote({ ...v, id: edit === 'new' ? undefined : edit.id });
+        if (!saved) { toast.error('Could not save task', 'The database did not confirm the change.'); return; }
+        useData.getState().saveTask(saved, me.id);
+        toast.success(edit === 'new' ? 'Task created' : 'Task updated', v.title);
+        setEdit(null);
+      }} />}
+      <TeamModal open={teamOpen} onClose={() => setTeamOpen(false)} onAdd={async (member) => {
+        const saved = await addTeamMemberRemote(member);
+        if (!saved) { toast.error('Could not add team member', 'The database did not confirm the change.'); return false; }
+        useData.setState((state) => ({ team: [...state.team.filter((item) => item.id !== saved.id), saved] }));
+        toast.success('Team member added', saved.name);
+        return true;
+      }} />
     </div>
   );
 }
@@ -141,7 +187,7 @@ function TaskCard({ t, showEvent, dragging, onDragStart, onDragEnd, onEdit, onDe
   );
 }
 
-function TaskModal({ initial, defaultEvent, onClose, onSave }: { initial?: Task; defaultEvent: string; onClose: () => void; onSave: (v: V) => void }) {
+function TaskModal({ initial, defaultEvent, onClose, onSave }: { initial?: Task; defaultEvent: string; onClose: () => void; onSave: (v: V) => void | Promise<void> }) {
   const mine = useMyEvents();
   const team = useData((s) => s.team);
   const { register, handleSubmit, formState: { errors } } = useForm<V>({ resolver: zodResolver(schema), defaultValues: { title: initial?.title ?? '', description: initial?.description ?? '', eventId: initial?.eventId ?? defaultEvent, assigneeId: initial?.assigneeId ?? team[0]?.id ?? '', priority: initial?.priority ?? 'medium', deadline: initial?.deadline ?? addDaysYMD(todayYMD(), 3), status: initial?.status ?? 'todo' } });
@@ -160,17 +206,17 @@ function TaskModal({ initial, defaultEvent, onClose, onSave }: { initial?: Task;
   );
 }
 
-function TeamModal({ open, onClose, onAdd }: { open: boolean; onClose: () => void; onAdd: (m: { name: string; role: string; email: string }) => void }) {
+function TeamModal({ open, onClose, onAdd }: { open: boolean; onClose: () => void; onAdd: (m: { name: string; role: string; email: string }) => Promise<boolean> }) {
   const { team, tasks } = useData();
   const [f, setF] = useState({ name: '', role: '', email: '' });
   const valid = f.name.trim().length > 1 && f.role.trim() && /\S+@\S+\.\S+/.test(f.email);
   return (
-    <Modal open={open} onClose={onClose} title="Event team" description="Members you can assign tasks to. Members are local demo contacts — no invitations are sent.">
+    <Modal open={open} onClose={onClose} title="Event team" description="Members you can assign tasks to. Adding a member stores their contact details; it does not send an invitation.">
       <ul className="divide-y divide-line/70">
         {team.map((m) => { const open = tasks.filter((t) => t.assigneeId === m.id && t.status !== 'completed').length; return (
           <li key={m.id} className="flex items-center gap-3 py-2.5"><Avatar name={m.name} size={36} /><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{m.name}</p><p className="truncate text-xs text-muted">{m.role} · {m.email}</p></div><Badge tone={open > 3 ? 'warning' : 'neutral'}>{open} open</Badge></li>); })}
       </ul>
-      <form className="mt-4 grid gap-3 rounded-xl border border-line p-4 sm:grid-cols-3" onSubmit={(e) => { e.preventDefault(); if (!valid) return toast.error('Fill in name, role and a valid email'); onAdd({ name: f.name.trim(), role: f.role.trim(), email: f.email.trim() }); setF({ name: '', role: '', email: '' }); }}>
+      <form className="mt-4 grid gap-3 rounded-xl border border-line p-4 sm:grid-cols-3" onSubmit={async (e) => { e.preventDefault(); if (!valid) return toast.error('Fill in name, role and a valid email'); if (await onAdd({ name: f.name.trim(), role: f.role.trim(), email: f.email.trim() })) setF({ name: '', role: '', email: '' }); }}>
         <CardHeader className="p-0 sm:col-span-3" icon={UserPlus} title="Add member" />
         <Input placeholder="Full name" aria-label="Full name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
         <Input placeholder="Role" aria-label="Role" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })} />

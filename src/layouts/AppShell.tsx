@@ -13,6 +13,7 @@ import { WorkspaceSkeleton, SuspenseReveal, RouteGate } from '@/components/skele
 import { useUI } from '@/store/ui';
 import { useSeo } from '@/hooks/useSeo';
 import { flatNav, ROLE_SHORT } from './nav';
+import { useStaffEvents, useStaffVenues } from '@/hooks/useStaffData';
 
 /**
  * Keeps rendering the route it was mounted with. Lets the outgoing page fade out
@@ -26,6 +27,8 @@ function FrozenOutlet() {
 
 /** Role workspace shell: grouped icon-rail sidebar on md+ (opens on hover; toggle on touch), bottom nav on phones. */
 export function AppShell({ role }: { role: Role }) {
+  useStaffEvents();
+  useStaffVenues();
   const [search, setSearch] = useState(false);
   const loc = useLocation();
   const conciergeOpen = useUI((s) => s.conciergeOpen);

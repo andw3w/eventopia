@@ -34,7 +34,7 @@ backend/
 
 1. Create a project at [supabase.com](https://supabase.com).
 2. Apply the migrations **in filename order**. Either:
-   - **SQL editor:** paste each file from `supabase/migrations/` and run it (00 → 27), or
+   - **SQL editor:** paste each file from `supabase/migrations/` and run it (00 → 28), or
    - **CLI:** `supabase link --project-ref <ref>` then `supabase db push`.
 3. Copy **Project Settings → API** values into `.env`:
 

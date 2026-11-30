@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertTriangle, Download, FileDown, Pencil, Plus, Receipt, Trash2, Wallet, Check, X, PiggyBank, TrendingUp, Coins } from 'lucide-react';
@@ -21,10 +21,11 @@ import { isUpcoming, sortByDate } from '@/lib/selectors';
 import { downloadReportPDF } from '@/lib/pdf';
 import { confirm } from '@/store/confirm';
 import { toast } from '@/store/toast';
+import { deleteExpenseRemote, loadExpenses, saveExpenseRemote, setEventBudgetRemote } from '@/lib/staffApi';
 
 export default function BudgetLedger({ role }: { role: Role }) {
   const me = useCurrentUser()!;
-  const { expenses, deleteExpense, saveExpense, updateEvent } = useData();
+  const { expenses, deleteExpense, updateEvent } = useData();
   const dark = useIsDark();
   const events = useScopeEvents(role).filter((e) => e.status !== 'cancelled' && e.status !== 'draft');
   const [sp, setSp] = useSearchParams();
@@ -36,19 +37,39 @@ export default function BudgetLedger({ role }: { role: Role }) {
   const [adding, setAdding] = useState<Expense | 'new' | null>(null);
   const [editPlan, setEditPlan] = useState<Record<string, string> | null>(null);
   const [catFilter, setCatFilter] = useState<ExpenseCategory | 'all'>('all');
+  const [loadError, setLoadError] = useState(false);
   const alert = led.use > 0.85;
   const atRisk = scope.map((e) => ({ e, spent: expenses.filter((x) => x.eventId === e.id).reduce((a, x) => a + x.amount, 0) })).filter((x) => x.e.budget && x.spent / x.e.budget > 0.85);
   const setEvent = (v: string) => { const n = new URLSearchParams(sp); if (v === 'upcoming') n.delete('event'); else n.set('event', v); setSp(n, { replace: true }); setEditPlan(null); };
+  const eventKey = useMemo(() => events.map((item) => item.id).sort().join(','), [events]);
+  useEffect(() => {
+    let alive = true;
+    const eventIds = eventKey ? eventKey.split(',') : [];
+    void Promise.all(eventIds.map(loadExpenses)).then((results) => {
+      if (!alive) return;
+      setLoadError(results.some((result) => result === null));
+      const loaded = results.flatMap((result) => result ?? []);
+      if (loaded.length || results.every((result) => result !== null)) {
+        const successfulEvents = new Set(eventIds.filter((_, index) => results[index] !== null));
+        useData.setState((state) => ({
+          expenses: [...state.expenses.filter((item) => !successfulEvents.has(item.eventId)), ...loaded],
+        }));
+      }
+    });
+    return () => { alive = false; };
+  }, [eventKey]);
 
   const remove = async (x: Expense) => {
     if (!(await confirm({ title: 'Delete expense?', message: `“${x.description}” (${money(x.amount)}) will be removed from the ledger.`, confirmLabel: 'Delete', tone: 'danger' }))) return;
+    if (await deleteExpenseRemote(x.id) !== true) { toast.error('Could not delete expense', 'The database did not confirm the deletion.'); return; }
     deleteExpense(x.id, me.id);
-    toast.success('Expense deleted', undefined, { label: 'Undo', onClick: () => saveExpense(x, me.id) });
+    toast.success('Expense deleted');
   };
-  const savePlan = () => {
+  const savePlan = async () => {
     if (!event || !editPlan) return;
     const plan = Object.fromEntries(EXPENSE_CATEGORIES.map((c) => [c, Math.max(0, Number(editPlan[c]) || 0)])) as Record<ExpenseCategory, number>;
     const total = Object.values(plan).reduce((a, b) => a + b, 0);
+    if (await setEventBudgetRemote(event.id, total, plan) !== true) { toast.error('Could not save budget plan', 'The database did not confirm the change.'); return; }
     updateEvent(event.id, { budgetPlan: plan, budget: total }, me.id);
     setEditPlan(null);
     toast.success('Budget plan saved', `New total ${money(total)}`);
@@ -84,6 +105,7 @@ export default function BudgetLedger({ role }: { role: Role }) {
         </Select>
         {event && !editPlan && <Button variant="ghost" size="sm" icon={<Pencil className="h-4 w-4" />} onClick={() => setEditPlan(Object.fromEntries(EXPENSE_CATEGORIES.map((c) => [c, String(event.budgetPlan?.[c] ?? 0)])))}>Edit plan</Button>}
       </div>
+      {loadError && <p role="alert" className="mb-4 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning">Some expense records could not be loaded from the database. Those records may be stale until the connection is restored.</p>}
 
       <AnimatePresence>
         {alert && (
@@ -196,18 +218,39 @@ function ExpenseModal({ initial, events, defaultEvent, onClose }: { initial?: Ex
   const saveExpense = useData((s) => s.saveExpense);
   const [f, setF] = useState({ eventId: initial?.eventId ?? defaultEvent ?? events[0]?.id ?? '', category: (initial?.category ?? 'Venue') as ExpenseCategory, description: initial?.description ?? '', vendor: initial?.vendor ?? '', estimated: String(initial?.estimated ?? ''), amount: String(initial?.amount ?? ''), date: initial?.date ?? todayYMD() });
   const [err, setErr] = useState<string | null>(null);
-  const submit = () => {
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
     if (!f.eventId || f.description.trim().length < 3) { setErr('Choose an event and describe the expense (3+ characters).'); return; }
     const amount = Number(f.amount) || 0, estimated = Number(f.estimated) || amount;
     if (amount < 0 || estimated < 0) { setErr('Amounts cannot be negative.'); return; }
-    saveExpense({ id: initial?.id, eventId: f.eventId, category: f.category, description: f.description.trim(), vendor: f.vendor.trim() || undefined, estimated, amount, date: f.date, receipt: initial?.receipt ?? null }, me.id);
-    toast.success(initial ? 'Expense updated' : 'Expense added', `${f.category} · ${money(amount)}`);
-    onClose();
+    setBusy(true);
+    try {
+      if (!me.authUserId) throw new Error('Your organizer profile is not linked to the database. Sign in again before saving.');
+      const saved = await saveExpenseRemote({
+        id: initial?.id ?? '',
+        eventId: initial?.eventId ?? f.eventId,
+        category: f.category,
+        description: f.description.trim(),
+        vendor: f.vendor.trim() || undefined,
+        estimated,
+        amount,
+        date: f.date,
+        receipt: initial?.receipt ?? null,
+      });
+      if (!saved) throw new Error('The database did not confirm the expense change.');
+      saveExpense(saved, me.id);
+      toast.success(initial ? 'Expense updated' : 'Expense added', `${f.category} · ${money(amount)}`);
+      onClose();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      setBusy(false);
+    }
   };
   return (
-    <Modal open onClose={onClose} title={initial ? 'Edit expense' : 'Add expense'} footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button onClick={submit} data-testid="save-expense">{initial ? 'Save changes' : 'Add expense'}</Button></>}>
+    <Modal open onClose={onClose} title={initial ? 'Edit expense' : 'Add expense'} footer={<><Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button><Button disabled={busy} loading={busy} onClick={submit} data-testid="save-expense">{initial ? 'Save changes' : 'Add expense'}</Button></>}>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Event" required className="sm:col-span-2"><Select value={f.eventId} onChange={(e) => setF({ ...f, eventId: e.target.value })}>{events.map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}</Select></Field>
+        <Field label="Event" required className="sm:col-span-2"><Select value={f.eventId} disabled={!!initial} onChange={(e) => setF({ ...f, eventId: e.target.value })}>{events.map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}</Select></Field>
         <Field label="Category" required><Select value={f.category} onChange={(e) => setF({ ...f, category: e.target.value as ExpenseCategory })}>{EXPENSE_CATEGORIES.map((c) => <option key={c}>{c}</option>)}</Select></Field>
         <Field label="Date" required><Input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field>
         <Field label="Description" required className="sm:col-span-2"><Input value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="e.g. Keynote speaker honorarium" /></Field>

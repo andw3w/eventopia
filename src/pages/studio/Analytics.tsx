@@ -20,6 +20,7 @@ import { toast } from '@/store/toast';
 import { useIsDark } from '@/components/ui/Charts';
 import { t } from '@/animations/transitions';
 import { SwitchPill } from '@/components/motion/SwitchPill';
+import { useStaffEvaluations, useStaffExpenses, useStaffRegistrations } from '@/hooks/useStaffData';
 
 type Phase = 'idle' | 'busy' | 'done';
 function ExportButton({ label, icon: Icon, run, primary, testid }: { label: string; icon: typeof Download; run: () => Promise<void> | void; primary?: boolean; testid?: string }) {
@@ -46,9 +47,13 @@ function ExportButton({ label, icon: Icon, run, primary, testid }: { label: stri
 
 export default function Analytics({ role }: { role: Role }) {
   const me = useCurrentUser()!;
-  const s = useData();
   const dark = useIsDark();
   const events = useScopeEvents(role).filter((e) => e.status !== 'draft');
+  const eventIds = events.map((event) => event.id);
+  const registrationData = useStaffRegistrations('all', eventIds);
+  const expenseData = useStaffExpenses(eventIds);
+  const evaluationData = useStaffEvaluations(eventIds);
+  const s = useData();
   const [sp, setSp] = useSearchParams();
   const eventId = sp.get('event') && events.some((e) => e.id === sp.get('event')) ? sp.get('event')! : 'all';
   const scope = eventId === 'all' ? events : events.filter((e) => e.id === eventId);
@@ -101,6 +106,7 @@ export default function Analytics({ role }: { role: Role }) {
           {[...events].sort((a, b) => Number(isUpcoming(b)) - Number(isUpcoming(a)) || sortByDate(a, b)).map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}
         </Select>
       </div>
+      {(registrationData.error || expenseData.error || evaluationData.error) && <p role="alert" className="mb-4 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning">Some analytics data could not be loaded from the database; affected figures may be incomplete.</p>}
 
       <div className="grid grid-cols-12 gap-4 md:gap-6">
         {[
