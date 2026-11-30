@@ -195,6 +195,7 @@ header in the app. The middleware also accepts a bearer token for server-to-serv
 
 ### Public (no token)
 
+
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/public/events` | Published catalogue (`category`, `q`, `featured`, paging) + aggregate capacity counts |
