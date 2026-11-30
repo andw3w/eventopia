@@ -7,12 +7,13 @@ import {
 import { useData } from '@/store/data';
 import { useCurrentUser } from '@/store/session';
 import { useSeo } from '@/hooks/useSeo';
-import { useMyEvents, recommendations, rsvpOf } from '@/lib/organizer';
+import { recommendations, rsvpOf } from '@/lib/organizer';
+import { useStaffEvents, useStaffRegistrations } from '@/hooks/useStaffData';
 import { eventPhase, eventStats, isUpcoming } from '@/lib/selectors';
 import { eventPhoto, photoSrc } from '@/lib/eventImages';
 import { useReducedMotionPref } from '@/animations/MotionProvider';
 import { cn, fmtDate, fmtTime, relTime, timeRange } from '@/lib/utils';
-import type { CampusEvent } from '@/types';
+import type { CampusEvent, Registration } from '@/types';
 
 const ease = [0.22, 1, 0.36, 1] as const;
 
@@ -30,12 +31,12 @@ export default function OrganizerDashboard() {
   const me = useCurrentUser()!;
   useSeo({ title: 'Dashboard' });
   const s = useData();
-  const mine = useMyEvents();
+  const mine = useStaffEvents();
+  const mineIds = useMemo(() => mine.map((e) => e.id), [mine]);
+  const { registrations: regs } = useStaffRegistrations('all', mineIds);
   const reduced = useReducedMotionPref();
-  const ids = useMemo(() => new Set(mine.map((e) => e.id)), [mine]);
   const upcoming = mine.filter((e) => e.status === 'published' && isUpcoming(e));
   const next = upcoming[0];
-  const regs = s.registrations.filter((r) => ids.has(r.eventId));
   const upIds = new Set(upcoming.map((e) => e.id));
   const upRegs = regs.filter((r) => upIds.has(r.eventId));
   const pending = regs.filter((r) => r.status === 'pending').length;
@@ -44,13 +45,16 @@ export default function OrganizerDashboard() {
   const today = new Date().toISOString().slice(0, 10);
   const checkedToday = regs.filter((r) => r.checkedInAt?.slice(0, 10) === today).length;
 
-  // RSVP funnel across upcoming events (invitations issued with a live state)
-  const invs = s.invitations.filter((i) => upIds.has(i.eventId) && !i.revokedAt);
-  const regOf = (id: string) => s.registrations.find((r) => r.id === id);
-  const accepted = invs.filter((i) => { const r = regOf(i.registrationId); return !!r && rsvpOf(r) === 'accepted'; }).length;
-  const declinedN = invs.filter((i) => { const r = regOf(i.registrationId); return !!r && r.rsvp === 'declined'; }).length;
-  // accepted/declined guests have necessarily opened their link (pre-invitation registrations count as opened)
-  const funnel = { invited: invs.length, opened: invs.filter((i) => i.openedAt || i.response || i.migrated).length, accepted, declined: declinedN };
+  // RSVP funnel from API registrations: accepted/declined guests have necessarily opened their link.
+  const accepted = upRegs.filter((r) => rsvpOf(r) === 'accepted').length;
+  const declinedN = upRegs.filter((r) => r.rsvp === 'declined').length;
+  const awaitingReply = upRegs.filter((r) => rsvpOf(r) === 'invited').length;
+  const funnel = {
+    invited: awaitingReply + accepted + declinedN,
+    opened: accepted + declinedN,
+    accepted,
+    declined: declinedN,
+  };
   const recs = useMemo(() => recommendations(s, mine), [s, mine]);
   const activity = s.activities.filter((a) => a.actorId === me.id || mine.some((e) => a.message.includes(e.title))).slice(0, 7);
   const unread = s.notifications.filter((n) => n.userId === me.id && !n.read).length;
@@ -75,7 +79,7 @@ export default function OrganizerDashboard() {
       <div className="grid gap-4 lg:grid-cols-12">
         {/* Tonight / next */}
         <motion.section {...tile(1)} className="lg:col-span-7" aria-labelledby="next-title">
-          {next ? <NextEventCard e={next} /> : (
+          {next ? <NextEventCard e={next} regs={regs} /> : (
             <Panel className="flex h-full flex-col items-center justify-center py-14 text-center">
               <CalendarPlus className="h-10 w-10 text-gold dark:text-champagne" aria-hidden />
               <h2 id="next-title" className="mt-4 font-display text-2xl text-ink">Your stage is empty</h2>
@@ -158,7 +162,7 @@ export default function OrganizerDashboard() {
                 <thead><tr className="text-left text-[0.7rem] uppercase tracking-[0.14em] text-muted"><th className="px-2 pb-2 font-bold">Event</th><th className="px-2 pb-2 font-bold">Access</th><th className="px-2 pb-2 font-bold">Confirmed</th><th className="px-2 pb-2 font-bold">Awaiting</th><th className="px-2 pb-2 font-bold">Pending</th><th className="px-2 pb-2 font-bold" /></tr></thead>
                 <tbody>
                   {mine.filter((e) => e.status !== 'cancelled' && isUpcoming(e)).slice(0, 6).map((e) => {
-                    const st = eventStats(s, e);
+                    const st = eventStats({ registrations: regs }, e);
                     return (
                       <tr key={e.id} className="border-t border-ink/10">
                         <td className="px-2 py-3"><Link to={`/organizer/events/${e.id}`} className="flex items-center gap-3 font-bold text-ink hover:text-champagne"><img src={photoSrc(eventPhoto(e), true)} alt="" className="h-10 w-14 rounded-lg object-cover" loading="lazy" /><span><span className="block">{e.title}</span><span className="text-xs font-medium text-muted">{fmtDate(e.date, 'EEE d MMM')} · {fmtTime(e.startTime)}{e.status === 'draft' ? ' · Draft' : ''}</span></span></Link></td>
@@ -226,9 +230,9 @@ export function CountUp({ value, className }: { value: number; className?: strin
   return <span className={cn('tabular-nums', className)}>{n}</span>;
 }
 
-function NextEventCard({ e }: { e: CampusEvent }) {
+function NextEventCard({ e, regs }: { e: CampusEvent; regs: Registration[] }) {
   const s = useData();
-  const st = eventStats(s, e);
+  const st = eventStats({ registrations: regs }, e);
   const phase = eventPhase(e);
   const live = phase === 'live';
   const isToday = phase === 'today' || live;

@@ -15,7 +15,7 @@ import { fmtDate, timeRange, cn, sleep } from '@/lib/utils';
 import { GuestShell, Ornament } from './GuestShell';
 import { BackendApiError, backendRequest } from '@/lib/backend';
 import { z } from 'zod';
-import { passUrl } from '@/components/ui/QR';
+import { QR, passUrl } from '@/components/ui/QR';
 
 const ease = [0.22, 1, 0.36, 1] as const;
 
@@ -358,6 +358,14 @@ export default function Rsvp() {
                 <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-success/15 text-success ring-1 ring-success/40"><Check className="h-8 w-8" aria-hidden /></span>
                 <p className="mt-4 font-display text-2xl text-ink">You’re on the guest list.</p>
                 <p className="mt-1 text-muted">{isBackendRsvp ? 'Your RSVP is confirmed. A confirmation email has been sent with your event details.' : `Your QR pass, schedule${r.tableId ? ' and table' : ''} are ready on your event page.`}</p>
+                {isBackendRsvp && r.ticketCode && (
+                  <div className="mt-5 flex flex-col items-center gap-2">
+                    <div className="rounded-2xl border border-ink/10 bg-surface p-3">
+                      <QR value={passUrl(r.id, r.ticketCode, token, 'supabase')} size={168} label="Your QR pass" />
+                    </div>
+                    <p className="text-xs text-muted">Show this QR code at the door.</p>
+                  </div>
+                )}
                 <div className="mt-6 flex flex-col justify-center gap-3 xs:flex-row">
                   {!isBackendRsvp && <button type="button" className="pill-champagne" onClick={() => navigate(`/guest/${token}`)}>Open my event page</button>}
                   <button type="button" className={isBackendRsvp ? 'pill-champagne' : 'pill-outline'} onClick={() => window.open(passUrl(r.id, r.ticketCode, token, isBackendRsvp ? 'supabase' : undefined), '_blank', 'noopener,noreferrer')}>View my pass & QR</button>

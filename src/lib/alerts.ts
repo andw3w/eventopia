@@ -11,14 +11,16 @@ import { deleteNotificationApi, markAllReadApi } from '@/lib/notificationApi';
  * The top-bar bell keeps the full unread count — reading is a separate action.
  */
 function allNotifications() {
-  const remote = useSyncExternalStore(subscribeNotifications, notificationSnapshot, notificationSnapshot);
+  // Plain helper: never call a hook here (it runs from effects and click handlers).
+  const remote = notificationSnapshot();
   return remote.length ? remote : useData.getState().notifications;
 }
 
 export function useNewAlertCount(userId: string | null | undefined) {
   const seen = useUI((s) => (userId ? s.alertsSeen[userId] : undefined) ?? '');
+  const local = useData((s) => s.notifications);
   const remote = useSyncExternalStore(subscribeNotifications, notificationSnapshot, notificationSnapshot);
-  const list = remote.length ? remote : useData((s) => s.notifications);
+  const list = remote.length ? remote : local;
   return userId ? list.filter((n) => n.userId === userId && !n.read && n.createdAt > seen).length : 0;
 }
 

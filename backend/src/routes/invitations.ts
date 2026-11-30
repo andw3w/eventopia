@@ -535,6 +535,8 @@ rsvpRouter.post(
         status: fresh.registration.status,
         rsvp: fresh.registration.rsvp,
         tier: fresh.registration.tier,
+        ticket_code: fresh.registration.ticket_code,
+        checked_in_at: fresh.registration.checked_in_at,
         table_id: fresh.registration.table?.id ?? null,
         table: fresh.registration.table,
       },
